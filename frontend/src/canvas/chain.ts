@@ -60,8 +60,14 @@ export function pinningEndpoint(env: ImportMetaEnv = import.meta.env): PinningEn
   return { url, headers: parseHeader(env.VITE_IPFS_PIN_HEADER) }
 }
 
+/**
+ * Images are pinned to Pinata, so its gateway serves them first. The ipfs.io
+ * default rate-limits browsers (HTTP 429) and left Canvas images blank.
+ */
+export const DEFAULT_IMAGE_GATEWAY = 'https://gateway.pinata.cloud/ipfs/'
+
 export function imageUrl(cid: string, env: ImportMetaEnv = import.meta.env): string {
-  return ipfsUrl(cid, (env.VITE_IPFS_GATEWAY ?? '').trim() || undefined)
+  return ipfsUrl(cid, (env.VITE_IPFS_GATEWAY ?? '').trim() || DEFAULT_IMAGE_GATEWAY)
 }
 
 /** The Settings UTxO and its current values, read through the provider. */

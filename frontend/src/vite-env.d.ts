@@ -11,7 +11,7 @@ interface ImportMetaEnv {
   readonly VITE_IPFS_PIN_URL?: string
   /** Auth header line for it, e.g. "project_id: ipfs…". Bundled: not secret. */
   readonly VITE_IPFS_PIN_HEADER?: string
-  /** IPFS gateway for showing images; blank uses ipfs.io. */
+  /** IPFS gateway for showing images; blank uses Pinata's public gateway. */
   readonly VITE_IPFS_GATEWAY?: string
 }
 
