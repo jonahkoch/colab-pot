@@ -1,0 +1,22 @@
+# Frontend component (React + Vite) — coLab Pot web app
+# Part of colab-pot
+#
+# Reads CARDANO_NETWORK from the shared ../.env (only CARDANO_NETWORK and
+# VITE_* vars reach the browser). Connects a CIP-30 browser wallet; it does not
+# need a chain provider key yet.
+
+_install:
+    @if [ ! -d node_modules ] || [ package.json -nt node_modules ]; then npm install --no-fund --no-audit --loglevel=error; fi
+
+build: _install
+    @npm run --silent build
+
+test: _install
+    @npm run --silent test
+
+# Start the dev server (long-running: Ctrl-C to stop).
+dev: _install
+    npm run dev
+
+clean:
+    @rm -rf node_modules dist

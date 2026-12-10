@@ -1,0 +1,84 @@
+/*
+ * coLab Pot theme tokens — the single source of colours, type, shape and
+ * motion for the frontend. Derived from the design brief (DESIGN.md):
+ *   • Playful and creative, after the original Canv.as: bright colours on
+ *     light backgrounds, images first, sticker-like buttons.
+ *   • Money screens (Buy, Redeem, Buyout) are calm and exact: plain numbers,
+ *     percentages, no decoration — use the --money-* tokens there.
+ * Components read these variables; never hard-code a colour elsewhere.
+ */
+:root {
+  /* Surfaces: light, warm paper */
+  --color-bg: #fffaf0;
+  --color-surface: #ffffff;
+  --color-surface-sunk: #fff3dc;
+  --color-ink: #1d1a2f;
+  --color-ink-muted: #5f5a75;
+  --color-line: #1d1a2f;
+
+  /* Bright accents (sticker palette) */
+  --color-primary: #ff5a5f;      /* coral: main actions */
+  --color-primary-ink: #ffffff;
+  --color-secondary: #ffc93c;    /* sun: highlights, Asking price tag */
+  --color-secondary-ink: #1d1a2f;
+  --color-accent: #3da5f4;       /* sky: links, remix tree */
+  --color-mint: #2ec4b6;         /* success, approved Claim */
+  --color-violet: #8e6cef;       /* Creator badge */
+
+  /* Status */
+  --color-success: #1f9d6b;
+  --color-warning: #c77700;
+  --color-danger: #d7263d;
+
+  /* Share bar: claimed / next Claim / unclaimed tail */
+  --share-claimed: var(--color-primary);
+  --share-next: var(--color-secondary);
+  --share-unclaimed: #e9e4f5;
+
+  /* Money screens: calm and exact */
+  --money-bg: #f6f7f9;
+  --money-ink: #1d1a2f;
+  --money-ink-muted: #6b7080;
+  --money-line: #d9dce3;
+  --money-font-variant: tabular-nums;
+
+  /* Type */
+  --font-display: "Fredoka", "Baloo 2", ui-rounded, "SF Pro Rounded", system-ui, sans-serif;
+  --font-body: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-md: 1rem;
+  --text-lg: 1.25rem;
+  --text-xl: 1.75rem;
+  --text-2xl: 2.5rem;
+
+  /* Space */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+
+  /* Shape: sticker look = thick ink outline + hard offset shadow */
+  --radius-sm: 8px;
+  --radius-md: 14px;
+  --radius-lg: 22px;
+  --radius-pill: 999px;
+  --sticker-border: 2px solid var(--color-line);
+  --sticker-shadow: 3px 3px 0 var(--color-line);
+  --sticker-shadow-hover: 5px 5px 0 var(--color-line);
+  --sticker-shadow-active: 1px 1px 0 var(--color-line);
+
+  /* Layout */
+  --nav-height: 64px;
+  --drawer-right-width: 360px;
+  --drawer-bottom-height: 280px;
+
+  /* Motion */
+  --ease-pop: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --duration-fast: 120ms;
+  --duration-base: 220ms;
+}

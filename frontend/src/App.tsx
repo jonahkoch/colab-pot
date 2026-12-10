@@ -1,0 +1,92 @@
+import { useMemo, useState } from 'react'
+import { installedWallets, NETWORK, useWallet } from './wallet/useWallet'
+import { shortAddress } from './wallet/network'
+
+type Page = 'canvases' | 'open'
+
+export default function App() {
+  const [page, setPage] = useState<Page>('canvases')
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const { state, connect, disconnect } = useWallet()
+  // Wallet extensions inject on load; re-read whenever the drawer opens.
+  const wallets = useMemo(() => (drawerOpen ? installedWallets() : []), [drawerOpen])
+
+  const walletLabel =
+    state.status === 'connected' ? shortAddress(state.address, 10, 4) : 'Connect wallet'
+
+  return (
+    <>
+      <nav className="nav">
+        <span className="nav-brand">coLab</span>
+        <div className="nav-links">
+          <a href="#" aria-current={page === 'canvases' ? 'page' : undefined} onClick={(e) => { e.preventDefault(); setPage('canvases') }}>
+            Canvases
+          </a>
+          <a href="#" aria-current={page === 'open' ? 'page' : undefined} onClick={(e) => { e.preventDefault(); setPage('open') }}>
+            Open Canvas
+          </a>
+        </div>
+        <span className="network-badge">{NETWORK}</span>
+        <button className={state.status === 'connected' ? 'btn' : 'btn btn-primary'} onClick={() => setDrawerOpen(true)}>
+          {walletLabel}
+        </button>
+      </nav>
+
+      <main>
+        {page === 'canvases' ? (
+          <section className="empty">
+            <h1>Canvases</h1>
+            <p>No Canvases yet. Open the first one.</p>
+          </section>
+        ) : (
+          <section className="empty">
+            <h1>Open Canvas</h1>
+            <p>Coming soon.</p>
+          </section>
+        )}
+      </main>
+
+      {drawerOpen && (
+        <>
+          <div className="drawer-backdrop" onClick={() => setDrawerOpen(false)} />
+          <aside className="drawer-right" aria-label="Wallet">
+            <div className="drawer-header">
+              <h2>Wallet</h2>
+              <button className="btn" onClick={() => setDrawerOpen(false)} aria-label="Close">×</button>
+            </div>
+
+            {state.status === 'connected' ? (
+              <>
+                <p className="muted">Connected with {state.walletName} on {NETWORK}</p>
+                <div className="address" data-testid="wallet-address">{state.address}</div>
+                <button className="btn" onClick={disconnect}>Disconnect</button>
+                <h2>My Shares</h2>
+                <p className="muted">You don't hold any Shares yet.</p>
+              </>
+            ) : (
+              <>
+                {state.status === 'error' && <p className="error" role="alert">{state.message}</p>}
+                {wallets.length === 0 ? (
+                  <p className="muted">
+                    No Cardano wallet found. Install a CIP-30 wallet such as Eternl or Lace, set it to {NETWORK}, then reload.
+                  </p>
+                ) : (
+                  <ul className="wallet-list">
+                    {wallets.map((w) => (
+                      <li key={w.id}>
+                        <button className="btn" disabled={state.status === 'connecting'} onClick={() => connect(w.id)}>
+                          <img src={w.icon} alt="" />
+                          {state.status === 'connecting' && state.walletId === w.id ? 'Connecting…' : w.name}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </>
+            )}
+          </aside>
+        </>
+      )}
+    </>
+  )
+}
