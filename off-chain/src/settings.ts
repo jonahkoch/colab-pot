@@ -28,6 +28,7 @@ import {
   deserializeDatum,
   referenceInput,
   resolveScriptHash,
+  scriptAddress,
   serializeAddressObj,
 } from "@meshsdk/core";
 
@@ -244,6 +245,19 @@ export function protocolSettingsScript(
 /** Unit (policy id + name) of the instance's Settings NFT. */
 export function settingsNftUnit(script: PlutusScript): string {
   return resolveScriptHash(script.code, script.version) + SETTINGS_TOKEN_NAME;
+}
+
+/**
+ * Unit of the Settings NFT from the instance's policy id alone: what a
+ * frontend is configured with (the script is minting policy and validator).
+ */
+export function settingsNftUnitFromPolicy(policyId: string): string {
+  return policyId + SETTINGS_TOKEN_NAME;
+}
+
+/** Address of the Settings UTxO from the policy id (script, no stake part). */
+export function settingsAddressFromPolicy(policyId: string, networkId: 0 | 1): string {
+  return serializeAddressObj(scriptAddress(policyId), networkId);
 }
 
 /** Bech32 address of the Settings UTxO. */

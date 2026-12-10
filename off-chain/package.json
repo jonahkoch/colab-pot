@@ -1,7 +1,7 @@
 {
   "name": "colab-pot-off-chain",
   "version": "0.0.0",
-  "description": "Off-chain GiftCard bindings for colab-pot — importable as a library",
+  "description": "Off-chain bindings for colab-pot (Protocol settings, Canvas) \u2014 importable as a library",
   "type": "module",
   "main": "./dist/index.js",
   "module": "./dist/index.js",
@@ -34,7 +34,8 @@
     "@contracts-library/meshjs": "0.2.0",
     "@meshsdk/core": "2.0.1",
     "@meshsdk/core-cst": "2.0.1",
-    "dotenv": "^16.4.0"
+    "dotenv": "^16.4.0",
+    "blakejs": "^1.2.1"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
