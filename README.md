@@ -8,7 +8,7 @@ Built for the Cardano DevX Hackathon (10–13 Dec 2026).
 
 ## Team
 
-- Jonah ([@jonahkoch](https://github.com/jonahkoch))
+- Jonah Koch (GitHub: [jonahkoch](https://github.com/jonahkoch); first scaffold commit authored as ojonah, same person)
 
 ## Stack
 
