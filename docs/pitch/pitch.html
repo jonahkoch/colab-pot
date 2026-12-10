@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>coLab Pot — pitch</title>
+<style>
+@page { size: A4; margin: 18mm 18mm 16mm; }
+:root { --bg:#fffaf0; --ink:#1d1a2f; --muted:#5f5a75; --coral:#ff5a5f; --sun:#ffc93c; --sky:#3da5f4; --mint:#2ec4b6; --violet:#8e6cef; --money:#f6f7f9; --line:#d9dce3; }
+* { box-sizing: border-box; }
+body { font-family: -apple-system, "SF Pro Text", "Segoe UI", Roboto, sans-serif; color: var(--ink); font-size: 11pt; line-height: 1.45; margin: 0; }
+h1, h2 { font-family: "SF Pro Rounded", ui-rounded, -apple-system, sans-serif; margin: 0 0 6pt; }
+h1 { font-size: 34pt; letter-spacing: -0.5pt; }
+h2 { font-size: 18pt; margin-top: 4pt; }
+h3 { font-size: 12pt; margin: 10pt 0 3pt; }
+p { margin: 0 0 7pt; }
+.page { page-break-after: always; min-height: 250mm; }
+.page:last-child { page-break-after: auto; }
+.cover { background: var(--bg); border: 3px solid var(--ink); border-radius: 14pt; padding: 28pt; box-shadow: 6pt 6pt 0 var(--ink); }
+.tag { display: inline-block; background: var(--sun); border: 2px solid var(--ink); border-radius: 8pt; padding: 2pt 8pt; font-weight: 700; font-size: 10pt; }
+.lede { font-size: 15pt; margin: 14pt 0; }
+.muted { color: var(--muted); }
+.bar { display: flex; height: 22pt; border: 2px solid var(--ink); border-radius: 6pt; overflow: hidden; margin: 8pt 0 4pt; }
+.bar div { display: flex; align-items: center; justify-content: center; font-size: 8.5pt; font-weight: 700; border-right: 2px solid var(--ink); }
+.bar div:last-child { border-right: 0; }
+.steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8pt; margin: 10pt 0; }
+.step { border: 2px solid var(--ink); border-radius: 10pt; padding: 8pt; background: #fff; }
+.step b { display: block; font-size: 10.5pt; margin-bottom: 3pt; }
+.step span { font-size: 9.5pt; color: var(--muted); }
+.money { background: var(--money); border: 1px solid var(--line); border-radius: 8pt; padding: 10pt 12pt; font-variant-numeric: tabular-nums; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; font-size: 10pt; }
+th, td { text-align: left; padding: 4pt 6pt; border-bottom: 1px solid var(--line); }
+th { color: var(--muted); font-weight: 600; }
+td.num, th.num { text-align: right; }
+ul { margin: 0 0 7pt; padding-left: 14pt; }
+li { margin-bottom: 3pt; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 14pt; }
+.note { font-size: 9pt; color: var(--muted); }
+</style></head><body>
+
+<section class="page">
+  <div class="cover">
+    <span class="tag">Cardano DevX Hackathon · Dec 2026</span>
+    <h1 style="margin-top:14pt">coLab Pot</h1>
+    <p class="lede">Co-own what you make together. Get paid when it sells, without trusting whoever holds the file.</p>
+    <p>A Creator opens a <b>Canvas</b> with a seed image and an Asking price. People remix it. Each approved remix earns <b>Shares</b> on a halving schedule. When someone buys the Canvas, the money lands in a <b>Vault</b> and every Share holder takes their exact cut. The contracts enforce every rule.</p>
+    <div class="bar">
+      <div style="width:50%;background:var(--coral);color:#fff">Creator 50%</div>
+      <div style="width:25%;background:var(--sun)">Claim 2 · 25%</div>
+      <div style="width:12.5%;background:var(--sky)">12.5%</div>
+      <div style="width:6.25%;background:var(--mint)"></div>
+      <div style="width:6.25%;background:#e9e4f5"></div>
+    </div>
+    <p class="note">Each Claim takes half of what is left: 50%, 25%, 12.5%, … until the Contributor cap is reached.</p>
+    <p style="margin-top:18pt"><b>Team:</b> Jonah Koch (jonahkoch)<br><b>Code:</b> github.com/jonahkoch/colab-pot · live on Cardano preprod</p>
+  </div>
+
+  <h2 style="margin-top:18pt">The problem</h2>
+  <p>People make things together all the time: remixed images, collaborative art, shared designs. When that work sells, whoever controls the file or the account decides who gets paid. Early contributors take the most risk with no guarantee. Later contributors have no say over a sale that has already happened. Splitting the money means trusting a person, a spreadsheet, or a platform that can change its terms.</p>
+</section>
+
+<section class="page">
+  <h2>How it works</h2>
+  <div class="steps">
+    <div class="step"><b>1 · Open</b><span>The Creator opens a Canvas with a seed image, an Asking price and a Contributor cap, and gets half the Shares.</span></div>
+    <div class="step"><b>2 · Remix &amp; Claim</b><span>Contributors remix any image in the tree and request a Claim. The Creator approves, and they get half of what's left.</span></div>
+    <div class="step"><b>3 · Buy</b><span>Anyone pays the Asking price. The Buyer gets the Canvas NFT, and the money goes into the Vault in the same transaction.</span></div>
+    <div class="step"><b>4 · Redeem</b><span>Share holders return Shares to the Vault for their pro-rata cut, rounded down. The last one takes the remainder.</span></div>
+  </div>
+  <h3>Rules the contracts enforce</h3>
+  <ul>
+    <li>The Asking price can only go up, so a Creator can't lowball a buyout once others have contributed.</li>
+    <li>A Creator can cancel for free only while nobody else holds Shares. After that, the only way out is to buy the Canvas like anyone else.</li>
+    <li>Shares are ordinary Cardano native tokens. Holders can keep them, trade them, or redeem them.</li>
+    <li>The Claim history (who contributed what, and who approved it) is read from the chain itself, so anyone can spot a squatted Canvas before contributing.</li>
+  </ul>
+  <h3>Built on</h3>
+  <p>Aiken validators, MeshJS transactions, a React web app with CIP-30 wallets, and IPFS for images. Protocol parameters (allowed stablecoins, fee, deposit) live in an IOG <b>ContractsLibrary</b> Settings instance, changeable only through propose → delay → apply. The contracts are covered by more than 1,100 Aiken checks, including a property test that redemptions always pay out the whole Vault, plus a 24-case devnet attack suite.</p>
+</section>
+
+<section class="page">
+  <h2>Who pays, and how it earns</h2>
+  <div class="two">
+    <div>
+      <h3>Who pays</h3>
+      <p>The <b>Buyer</b> pays the Asking price, usually in a stablecoin (USDCx on preprod). Creators and Contributors pay only network fees and a refundable Claim deposit. They never pay to take part.</p>
+      <h3>How the protocol earns</h3>
+      <p>A <b>1% protocol fee</b> is taken from every Sale, in the same transaction, and sent to the protocol's fee address. The other 99% goes to the Vault for Share holders. The fee rate lives in the on-chain Settings, so it can be tuned (with a public delay) without redeploying.</p>
+      <h3>Why participants accept it</h3>
+      <p>1% is the cost of not needing a trusted middleman: no escrow agent, no manual payout, no chasing collaborators. Contributors get paid even if they never meet the Creator.</p>
+    </div>
+    <div>
+      <h3>Example Sale</h3>
+      <div class="money">
+        <table>
+          <tr><th>Asking price</th><td class="num">300.000000 USDCx</td></tr>
+          <tr><th>Protocol fee (1%)</th><td class="num">3.000000</td></tr>
+          <tr><th>Into the Vault</th><td class="num">297.000000</td></tr>
+        </table>
+        <table style="margin-top:8pt">
+          <tr><th>Share holder</th><th class="num">Shares</th><th class="num">Payout</th></tr>
+          <tr><td>Creator</td><td class="num">8 / 14</td><td class="num">169.714287</td></tr>
+          <tr><td>Contributor A</td><td class="num">4 / 14</td><td class="num">84.857142</td></tr>
+          <tr><td>Contributor B</td><td class="num">2 / 14</td><td class="num">42.428571</td></tr>
+        </table>
+        <p class="note" style="margin:6pt 0 0">A cap-4 Canvas after two Claims. Contributors redeem first, and each payout rounds down to the 6th decimal. The Creator redeems last and takes the remainder.</p>
+      </div>
+      <h3>What it takes to break even</h3>
+      <p>Revenue is 1% of Sale volume. Running costs are small: a chain-data API, IPFS pinning, and hosting a static web app, roughly <b>$20–50 a month</b> at hackathon scale (our assumption). That's covered by about <b>$2,000–5,000 a month</b> in Sales, for example 10–20 Canvases at a few hundred dollars each.</p>
+    </div>
+  </div>
+  <p class="note">Figures in the example come from the protocol's own arithmetic. Cost and volume figures are planning assumptions, not measured data.</p>
+</section>
+
+<section class="page">
+  <h2>Why now</h2>
+  <ul>
+    <li><b>Stablecoins on Cardano.</b> Pricing in a stablecoin like USDCx means a Canvas's price doesn't swing with ADA while people are contributing to it.</li>
+    <li><b>Remixing is now the default way people create.</b> AI-assisted and collaborative tools make remixes fast and common, while the ownership of a remix is as unclear as ever.</li>
+    <li><b>Standard building blocks.</b> ContractsLibrary Settings, CIP-30 wallets and Aiken let a one-person team ship tested contracts in days.</li>
+  </ul>
+  <h2 style="margin-top:12pt">Why Cardano</h2>
+  <ul>
+    <li><b>Native tokens.</b> Shares are plain native tokens. They need no token contract and work in every wallet.</li>
+    <li><b>eUTxO.</b> Every Sale is one deterministic transaction. The Buyer's payment, the NFT handover, the fee and the Vault all succeed or fail together, and fees are known before signing.</li>
+  </ul>
+  <h2 style="margin-top:12pt">Status and next steps</h2>
+  <p><b>Done in the hackathon:</b> the full lifecycle (open, Claim, raise price, cancel, buy and buyout, redeem), a web app, Claim history from chain data, a security review, and a live deployment on preprod with an end-to-end demo Canvas.</p>
+  <p><b>Next:</b> an external audit before mainnet, more stablecoins through Settings, resale royalties for Share holders, and a public gallery of open Canvases.</p>
+</section>
+</body></html>
