@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { ADA } from 'colab-pot-off-chain'
-import { canvasCard, claimPreview, openPreview, shareBar } from './view'
+import { buyPreview, canvasCard, claimPreview, openPreview, shareBar } from './view'
 
 describe('shareBar', () => {
   it('splits a new Canvas into claimed, next Claim and unclaimed tail', () => {
@@ -46,5 +46,18 @@ describe('claimPreview', () => {
   })
   it('is closed at the cap', () => {
     expect(claimPreview({ ...d, claimsMade: 4, sharesMinted: 15n }, 2_000_000n)).toMatchObject({ open: false, percent: null })
+  })
+})
+
+describe('buyPreview', () => {
+  it('shows the Asking price, the 1% fee and what goes to the Vault', () => {
+    const p = buyPreview({
+      state: 'open', creator: '', seedImage: 'cid', paymentAsset: ADA,
+      askingPrice: 300_000_000n, cap: 4, claimsMade: 2, sharesMinted: 12n,
+    }, 100)
+    expect(p).toEqual({
+      price: '300 tADA', fee: '3 tADA', feePercent: '1%', vault: '297 tADA',
+      claimsLeft: 2, claimedPercent: '75%',
+    })
   })
 })

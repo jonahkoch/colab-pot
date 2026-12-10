@@ -6,6 +6,7 @@ import {
   formatAmount,
   formatPercent,
   paymentAssetLabel,
+  saleSplit,
   shareAllotment,
   totalShares,
 } from 'colab-pot-off-chain'
@@ -76,5 +77,20 @@ export function claimPreview(d: OpenCanvasDatum, deposit: bigint, mainnet = fals
     claimNumber: d.claimsMade + 1,
     claimsLeft: d.cap - d.claimsMade,
     deposit: `${formatAmount(deposit)} ${mainnet ? 'ADA' : 'tADA'}`,
+  }
+}
+
+/** The Buy panel: what the Buyer pays and where it goes (DESIGN.md: calm, exact). */
+export function buyPreview(d: OpenCanvasDatum, feeBps: number, mainnet = false) {
+  const unit = paymentAssetLabel(d.paymentAsset, mainnet)
+  const money = (n: bigint) => `${formatAmount(n)} ${unit}`
+  const { price, fee, vault } = saleSplit(d.askingPrice, feeBps)
+  return {
+    price: money(price),
+    fee: money(fee),
+    feePercent: formatPercent(BigInt(feeBps), 10_000n),
+    vault: money(vault),
+    claimsLeft: d.cap - d.claimsMade,
+    claimedPercent: formatPercent(d.sharesMinted, totalShares(d.cap)),
   }
 }

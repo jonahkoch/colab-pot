@@ -29,7 +29,7 @@ import { blake2b } from "blakejs";
 
 import { type Blueprint, bundledBlueprint, findValidator } from "./contract.js";
 import { SETTINGS_TOKEN_NAME } from "@contracts-library/meshjs";
-import type { PaymentAsset, ProtocolSettings } from "./settings.js";
+import { BPS_DENOMINATOR, type PaymentAsset, type ProtocolSettings } from "./settings.js";
 
 // ------------------------------------------------------------ Asset names
 
@@ -476,6 +476,93 @@ export function cancelParts(p: { script: PlutusScript; canvas: Canvas; shareUtxo
         [shareName(id)]: -datum.sharesMinted,
       },
     }),
+  ];
+}
+
+// ------------------------------------------------------------ Buy
+
+/** The protocol fee on a Sale at `askingPrice`: `feeBps` basis points, rounded down. */
+export function saleFee(askingPrice: bigint, feeBps: number): bigint {
+  return (askingPrice * BigInt(feeBps)) / BigInt(BPS_DENOMINATOR);
+}
+
+/** What a Sale of `canvas` pays: the fee, and what goes into the Vault. */
+export function saleSplit(askingPrice: bigint, feeBps: number) {
+  const fee = saleFee(askingPrice, feeBps);
+  return { price: askingPrice, fee, vault: askingPrice - fee };
+}
+
+/** Asset unit of a Payment asset: "lovelace" for ADA. */
+export const paymentUnit = (a: PaymentAsset) => (a.policyId === "" ? "lovelace" : a.policyId + a.assetName);
+
+/** Why the validator would refuse a Buy of `canvas`; empty when allowed. */
+export function buyErrors(canvas: Canvas): string[] {
+  if (canvas.datum.state !== "open" || !canvas.holdsNft) return ["This Canvas is already sold"];
+  return [];
+}
+
+/**
+ * Lovelace on an ADA fee output: the fee, but at least this much so the output
+ * meets the ledger's minimum (a tiny fee is rounded up, paid by the Buyer).
+ */
+export const FEE_OUTPUT_MIN_LOVELACE = 2_000_000n;
+
+const VAULT_OUTPUT = "canvas-vault";
+
+/**
+ * The parts of a Buy transaction (a Buyout when the Buyer is the Creator).
+ * Unchecked: pair it with `buyErrors`.
+ * - spends the state UTxO with `Buy { vault_output }`;
+ * - continues it as the Vault: the state token, the state UTxO's lovelace
+ *   and `askingPrice - fee` of the Payment asset, datum `Sold`;
+ * - pays the fee to the Protocol settings' fee address, tagged with the
+ *   Canvas id (inline datum), when the fee is above zero;
+ * - sends the Canvas NFT to `buyerAddress`;
+ * - reads the Settings UTxO. No signature is required; the payer pays.
+ */
+export function buyParts(p: {
+  script: PlutusScript;
+  canvas: Canvas;
+  settingsUtxo: UTxO;
+  protocol: ProtocolSettings;
+  /** Where the Canvas NFT goes. */
+  buyerAddress: string;
+}) {
+  const { datum, stateUtxo, id, nftUnit, stateUnit } = p.canvas;
+  if (datum.state !== "open") throw new Error("Only an Open Canvas can be bought");
+  const { fee, vault } = saleSplit(datum.askingPrice, p.protocol.feeBps);
+  const unit = paymentUnit(datum.paymentAsset);
+  const stateLovelace = BigInt(stateUtxo.output.amount.find((a) => a.unit === "lovelace")?.quantity ?? "0");
+  const held = BigInt(stateUtxo.output.amount.find((a) => a.unit === unit)?.quantity ?? "0");
+  const vaultValue: Record<string, bigint> =
+    unit === "lovelace"
+      ? { lovelace: stateLovelace + vault, [stateUnit]: 1n }
+      : { lovelace: stateLovelace, [stateUnit]: 1n, [unit]: held + vault };
+  const sold: SoldCanvasDatum = {
+    state: "sold",
+    paymentAsset: datum.paymentAsset,
+    fundsLeft: vault,
+    sharesLeft: datum.sharesMinted,
+  };
+  const feeValue: Record<string, bigint> =
+    unit === "lovelace" ? { lovelace: fee > FEE_OUTPUT_MIN_LOVELACE ? fee : FEE_OUTPUT_MIN_LOVELACE } : { [unit]: fee };
+  return [
+    referenceInput({ utxo: p.settingsUtxo }),
+    spend.plutus({
+      utxo: stateUtxo,
+      script: p.script,
+      redeemer: { data: (tx) => ({ alternative: 3 /* CanvasSpend.Buy */, fields: [tx.output(VAULT_OUTPUT)] }) },
+    }),
+    output({
+      label: VAULT_OUTPUT,
+      address: stateUtxo.output.address,
+      value: vaultValue,
+      datum: { type: "inline", data: canvasDatumToData(sold) },
+    }),
+    ...(fee > 0n
+      ? [output({ address: p.protocol.feeAddress, value: feeValue, datum: { type: "inline", data: id } })]
+      : []),
+    output({ address: p.buyerAddress, value: { [nftUnit]: 1n } }),
   ];
 }
 
