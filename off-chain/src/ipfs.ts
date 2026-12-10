@@ -1,6 +1,6 @@
 // Pinning a seed image or Contribution to IPFS through a configurable pinning
 // endpoint. Only the CID goes on chain. No key is built in: the caller passes
-// the endpoint and its auth header (from frontend/.env.local, never committed).
+// the endpoint and its auth header (from .env.local (repo root; Vite reads env from there), never committed).
 //
 // Supported endpoints, all "POST a multipart `file`, get the CID back":
 //   • Pinata (default): see below.

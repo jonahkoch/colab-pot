@@ -1,5 +1,5 @@
 // The frontend's chain connection and protocol configuration, from the root
-// .env (CARDANO_NETWORK) and frontend/.env.local (VITE_*). Everything VITE_* is
+// .env (CARDANO_NETWORK) and .env.local (repo root; Vite reads env from there) (VITE_*). Everything VITE_* is
 // bundled into public JS: use a throwaway, rate-limited key.
 
 import {
