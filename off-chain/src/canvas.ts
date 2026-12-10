@@ -566,6 +566,115 @@ export function buyParts(p: {
   ];
 }
 
+// ------------------------------------------------------------ Redeem
+
+/**
+ * What redeeming `x` of a Vault's `sharesLeft` Shares pays out of its
+ * `fundsLeft`: floor(fundsLeft × x ÷ sharesLeft). Redeeming the rest pays all
+ * of `fundsLeft` (and the Vault's own lovelace goes to that last holder too).
+ */
+export function redemptionPayout(fundsLeft: bigint, sharesLeft: bigint, x: bigint): bigint {
+  if (sharesLeft <= 0n || x <= 0n || x > sharesLeft) throw new Error("x must be between 1 and sharesLeft");
+  return (fundsLeft * x) / sharesLeft;
+}
+
+/**
+ * Why the validator would refuse to redeem `x` Shares of `canvas` from a
+ * holder of `sharesHeld`; empty when allowed.
+ */
+export function redeemErrors(canvas: Canvas, sharesHeld: bigint, x: bigint): string[] {
+  const d = canvas.datum;
+  if (d.state !== "sold") return ["Shares can only be redeemed after a Sale"];
+  if (x <= 0n) return ["Redeem at least one Share"];
+  if (x > sharesHeld) return [`You hold ${sharesHeld} Share${sharesHeld === 1n ? "" : "s"} of this Canvas`];
+  if (x > d.sharesLeft) return [`The Vault has ${d.sharesLeft} Share${d.sharesLeft === 1n ? "" : "s"} left to redeem`];
+  return [];
+}
+
+/**
+ * The parts of a Redeem transaction: return `shares` Shares of a Sold
+ * `canvas` and take their cut of the Vault. Unchecked: pair it with
+ * `redeemErrors`.
+ * - spends the Vault with `Redeem { vault_output }` and the holder's
+ *   `shareUtxos`;
+ * - burns, with `RedeemShares { canvas_id }`, the `shares` Shares, and the
+ *   state token too when they are the last;
+ * - unless they are the last, continues the Vault with the payout taken out
+ *   and the datum `Sold { fundsLeft - payout, sharesLeft - shares }`.
+ * The payout (all the Vault holds, on the last Redemption) goes to the payer
+ * as change. No signature is required beyond the payer's own.
+ */
+export function redeemParts(p: { script: PlutusScript; canvas: Canvas; shareUtxos: UTxO[]; shares: bigint }) {
+  const { datum, stateUtxo, id, stateUnit } = p.canvas;
+  if (datum.state !== "sold") throw new Error("Only a Sold Canvas has a Vault to redeem from");
+  const last = p.shares === datum.sharesLeft;
+  const payout = redemptionPayout(datum.fundsLeft, datum.sharesLeft, p.shares);
+  const unit = paymentUnit(datum.paymentAsset);
+  const vaultValue = valueOf(stateUtxo);
+  vaultValue[unit] = (vaultValue[unit] ?? 0n) - payout;
+  if (vaultValue[unit] === 0n) delete vaultValue[unit];
+  const next: SoldCanvasDatum = {
+    ...datum,
+    fundsLeft: datum.fundsLeft - payout,
+    sharesLeft: datum.sharesLeft - p.shares,
+  };
+  return [
+    spend.plutus({
+      utxo: stateUtxo,
+      script: p.script,
+      redeemer: {
+        data: last
+          ? { alternative: 4 /* CanvasSpend.Redeem */, fields: [0] }
+          : (tx) => ({ alternative: 4 /* CanvasSpend.Redeem */, fields: [tx.output(VAULT_OUTPUT)] }),
+      },
+    }),
+    ...p.shareUtxos.map((utxo) => spend.pubKey({ utxo })),
+    mint.plutus({
+      script: p.script,
+      redeemer: { data: { alternative: 3 /* CanvasMint.RedeemShares */, fields: [id] } },
+      assets: last ? { [shareName(id)]: -p.shares, [stateName(id)]: -1n } : { [shareName(id)]: -p.shares },
+    }),
+    ...(last
+      ? []
+      : [
+          output({
+            label: VAULT_OUTPUT,
+            address: stateUtxo.output.address,
+            value: vaultValue,
+            datum: { type: "inline", data: canvasDatumToData(next) },
+          }),
+        ]),
+  ];
+}
+
+/** Shares a holder has of one Canvas. */
+export type Holding = { canvas: Canvas; shares: bigint };
+
+/** The Canvases among `canvases` whose Shares `utxos` hold, with how many. */
+export function holdingsIn(canvases: Canvas[], utxos: UTxO[]): Holding[] {
+  return canvases
+    .map((canvas) => ({ canvas, shares: sharesIn(utxos, canvas.shareUnit) }))
+    .filter((h) => h.shares > 0n);
+}
+
+/** A holder's UTxOs holding Shares of `canvas`. */
+export const shareUtxosOf = (utxos: UTxO[], canvas: Canvas) =>
+  utxos.filter((u) => u.output.amount.some((a) => a.unit === canvas.shareUnit));
+
+/** Every Canvas whose Shares `address` holds, read from the chain. */
+export async function getHoldings(
+  fetcher: IFetcher,
+  script: PlutusScript,
+  networkId: 0 | 1,
+  address: string,
+): Promise<Holding[]> {
+  const [canvases, utxos] = await Promise.all([
+    listCanvases(fetcher, script, networkId),
+    fetcher.fetchAddressUTxOs(address),
+  ]);
+  return holdingsIn(canvases, utxos);
+}
+
 // ------------------------------------------------------------ Reading Canvases
 
 export type Canvas = {

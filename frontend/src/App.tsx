@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { CanvasDetail } from './canvas/CanvasDetail'
 import { CanvasList } from './canvas/CanvasList'
 import { connectChain, loadProtocol, settingsPolicyId } from './canvas/chain'
+import { MyShares } from './canvas/MyShares'
 import { OpenCanvas, type Protocol } from './canvas/OpenCanvas'
 import { installedWallets, NETWORK, useWallet } from './wallet/useWallet'
 import { shortAddress } from './wallet/network'
@@ -11,7 +12,7 @@ import { shortAddress } from './wallet/network'
 const chain = connectChain(NETWORK)
 const SETTINGS_POLICY = settingsPolicyId()
 
-type Page = 'canvases' | 'open' | { canvas: string }
+type Page = 'canvases' | 'open' | 'shares' | { canvas: string }
 
 export default function App() {
   const [page, setPage] = useState<Page>('canvases')
@@ -61,6 +62,9 @@ export default function App() {
           <a href="#" aria-current={page === 'open' ? 'page' : undefined} onClick={(e) => { e.preventDefault(); setPage('open') }}>
             Open Canvas
           </a>
+          <a href="#" aria-current={page === 'shares' ? 'page' : undefined} onClick={(e) => { e.preventDefault(); setPage('shares') }}>
+            My Shares
+          </a>
         </div>
         <span className="network-badge">{NETWORK}</span>
         <button className={state.status === 'connected' ? 'btn' : 'btn btn-primary'} onClick={() => setDrawerOpen(true)}>
@@ -87,6 +91,16 @@ export default function App() {
               <section className="empty"><h1>Canvas</h1><p>Loading the Canvas…</p></section>
             )
           })()
+        ) : page === 'shares' ? (
+          <MyShares
+            chain={chain}
+            protocol={protocol}
+            canvases={canvases}
+            wallet={state.status === 'connected' ? state.wallet : null}
+            onConnect={() => setDrawerOpen(true)}
+            onSelect={(id) => setPage({ canvas: id })}
+            onChanged={() => void refresh()}
+          />
         ) : page === 'canvases' ? (
           <CanvasList
             canvases={canvases}
@@ -136,7 +150,8 @@ export default function App() {
                 <div className="address" data-testid="wallet-address">{state.address}</div>
                 <button className="btn" onClick={disconnect}>Disconnect</button>
                 <h2>My Shares</h2>
-                <p className="muted">You don't hold any Shares yet.</p>
+                <p className="muted">Your Shares in each Canvas, and Redemption after a Sale.</p>
+                <button className="btn" onClick={() => { setDrawerOpen(false); setPage('shares') }}>Open My Shares</button>
               </>
             ) : (
               <>

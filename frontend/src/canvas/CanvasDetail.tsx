@@ -74,7 +74,7 @@ export function CanvasDetail({ chain, protocol, canvas, wallet, walletAddress, o
     return (
       <section className="empty">
         <h1>Canvas {canvas.id.slice(0, 8)}</h1>
-        <p>This Canvas is sold. Claims are closed.</p>
+        <p>This Canvas is sold. Claims are closed, and Share holders redeem their cut from My Shares.</p>
         <p className="muted">
           Vault: {formatAmount(d.fundsLeft)} {paymentAssetLabel(d.paymentAsset, mainnet)} for {d.sharesLeft.toLocaleString('en-US')} Shares
         </p>

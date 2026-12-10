@@ -1,5 +1,6 @@
 //// coLab Pot Canvas: the state datum, the per-Canvas asset names, the
-//// Halving schedule, and the Open, Claim, Raise price, Cancel and Buy rules. The `canvas` validator
+//// Halving schedule, and the Open, Claim, Raise price, Cancel, Buy and Redeem
+//// rules. The `canvas` validator
 //// (validators/canvas.ak) is a thin wrapper over this module.
 //// See spec/canvas.md.
 ////
@@ -63,11 +64,14 @@ pub type CanvasMint {
   /// Cancel a Canvas: burn its Canvas NFT, state token and every Share it
   /// minted. The state UTxO is spent with the `Cancel` spend redeemer.
   CancelCanvas { canvas_id: ByteArray }
+  /// Redeem Shares of Canvas `canvas_id` from its Vault: burn them, and the
+  /// state token too when they are the last. The spend of the Vault with
+  /// `Redeem` checks the payout; this checks the burn against the Vault.
+  RedeemShares { canvas_id: ByteArray }
 }
 
-/// Redeemer of the `canvas` spending validator: the actions on an Open
-/// Canvas's state UTxO. Tickets 05 to 07 add Raise price, Cancel, Buy and
-/// Redeem as further constructors.
+/// Redeemer of the `canvas` spending validator: the actions on a Canvas's
+/// state UTxO (Open) or Vault (Sold).
 ///
 /// ORDER MATTERS: `Claim` must stay the FIRST constructor (index 0). The
 /// ClaimShares mint rule recognises a Claim spend by comparing the redeemer's
@@ -83,6 +87,10 @@ pub type CanvasSpend {
   /// Buy the Canvas at its Asking price (a Buyout when the Buyer is the
   /// Creator). The state UTxO continues as the Vault at output `vault_output`.
   Buy { vault_output: Int }
+  /// Redeem Shares from the Vault; the mint runs `RedeemShares`. Unless the
+  /// Shares burned are the last, the Vault continues at output `vault_output`
+  /// (ignored on the last Redemption).
+  Redeem { vault_output: Int }
 }
 
 /// The datum of a Claim request UTxO at the `claim_request` script (see
@@ -526,5 +534,174 @@ pub fn validate_buy(
       },
     ),
     dict.is_empty(assets.tokens(self.mint, own_policy)),
+  }
+}
+
+// ----------------------------------------------------------------- Redeem
+
+/// What redeeming `x` of a Vault's `shares_left` Shares pays out of its
+/// `funds_left`: floor(funds_left × x ÷ shares_left). The last Redemption
+/// (x = shares_left) pays all of `funds_left`, and takes any other value the
+/// Vault holds too (its lovelace).
+pub fn redemption_payout(funds_left: Int, shares_left: Int, x: Int) -> Int {
+  funds_left * x / shares_left
+}
+
+/// What a Redemption of `x` Shares of Canvas `id` burns under `own_policy`:
+/// the Shares, plus the state token when they are the last `shares_left`.
+pub fn redeem_burn(
+  own_policy: PolicyId,
+  id: ByteArray,
+  x: Int,
+  shares_left: Int,
+) -> Assets {
+  let shares = assets.from_asset(own_policy, share_name(id), -x)
+  if x == shares_left {
+    shares |> assets.add(own_policy, state_name(id), -1)
+  } else {
+    shares
+  }
+}
+
+/// Shares of Canvas `id` that `mint` burns (negative when it mints them).
+fn shares_burned(mint: Assets, own_policy: PolicyId, id: ByteArray) -> Int {
+  -assets.quantity_of(mint, own_policy, share_name(id))
+}
+
+/// Is `mint` a Redemption from a Vault with `shares_left` Shares: it burns
+/// x Shares of Canvas `id` with 0 < x <= shares_left, plus the state token
+/// exactly when x = shares_left, and nothing else under `own_policy`?
+fn is_redeem_burn(
+  mint: Assets,
+  own_policy: PolicyId,
+  id: ByteArray,
+  shares_left: Int,
+) -> Bool {
+  let x = shares_burned(mint, own_policy, id)
+  and {
+    x > 0,
+    x <= shares_left,
+    assets.tokens(mint, own_policy) == assets.tokens(
+      redeem_burn(own_policy, id, x, shares_left),
+      own_policy,
+    ),
+  }
+}
+
+/// The `Sold` datum of a Vault. Fails otherwise.
+fn sold_datum(output: Output) -> CanvasDatum {
+  expect InlineDatum(raw) = output.datum
+  expect datum: CanvasDatum = raw
+  expect Sold { .. } = datum
+  datum
+}
+
+/// The Redeem rule (spend). The UTxO `own_ref` must be a Vault (a `Sold`
+/// datum), and the transaction must:
+/// - burn x of its Canvas's Shares, 0 < x <= `shares_left`, and nothing else
+///   under this policy except, exactly when x = `shares_left`, the state
+///   token (so the last Redemption closes the Vault);
+/// - unless x = `shares_left`, continue the Vault at output `vault_output`:
+///   the same address, no reference script, exactly the state token plus
+///   the Payment asset it held less the payout
+///   floor(funds_left × x ÷ shares_left) (for ADA: exactly its lovelace less
+///   that; otherwise at least its lovelace), and the datum
+///   `Sold { payment_asset, funds_left - payout, shares_left - x }`.
+/// Anyone holding Shares may redeem and no signature is needed: whoever
+/// burns the Shares builds the transaction and takes the payout. On the last
+/// Redemption that is all the Vault holds, rounding dust included.
+pub fn validate_redeem(
+  self: Transaction,
+  own_ref: OutputReference,
+  vault_output: Int,
+) -> Bool {
+  let input = own_input(self, own_ref)
+  expect Sold { payment_asset, funds_left, shares_left } = sold_datum(input)
+  expect Script(own_policy) = input.address.payment_credential
+  let id = state_canvas_id(input.value, own_policy)
+  let x = shares_burned(self.mint, own_policy, id)
+  and {
+    is_redeem_burn(self.mint, own_policy, id, shares_left),
+    x == shares_left || vault_continues(
+      self,
+      input,
+      own_policy,
+      id,
+      payment_asset,
+      funds_left,
+      shares_left,
+      x,
+      vault_output,
+    ),
+  }
+}
+
+/// The Vault after a Redemption of `x` (< shares_left) Shares: see
+/// `validate_redeem`.
+fn vault_continues(
+  self: Transaction,
+  input: Output,
+  own_policy: PolicyId,
+  id: ByteArray,
+  payment_asset: PaymentAsset,
+  funds_left: Int,
+  shares_left: Int,
+  x: Int,
+  vault_output: Int,
+) -> Bool {
+  expect Some(vault) = list.at(self.outputs, vault_output)
+  let payout = redemption_payout(funds_left, shares_left, x)
+  let is_ada = payment_asset.policy_id == assets.ada_policy_id
+  let expected_tokens = if is_ada {
+    assets.from_asset(own_policy, state_name(id), 1)
+  } else {
+    assets.from_asset(own_policy, state_name(id), 1)
+      |> assets.add(
+          payment_asset.policy_id,
+          payment_asset.asset_name,
+          amount_of(input.value, payment_asset) - payout,
+        )
+  }
+  and {
+    vault.address == input.address,
+    vault.reference_script == None,
+    assets.without_lovelace(vault.value) == expected_tokens,
+    if is_ada {
+      assets.lovelace_of(vault.value) == assets.lovelace_of(input.value) - payout
+    } else {
+      assets.lovelace_of(vault.value) >= assets.lovelace_of(input.value)
+    },
+    vault.datum == InlineDatum(
+      Sold {
+        payment_asset,
+        funds_left: funds_left - payout,
+        shares_left: shares_left - x,
+      },
+    ),
+  }
+}
+
+/// The Redeem rule (mint, `RedeemShares { canvas_id }`). The transaction
+/// must spend the Vault of Canvas `id`: an input at this script's address
+/// holding its state token, with a `Sold` datum, and burn under this policy
+/// exactly what a Redemption from it may (`is_redeem_burn`). The state
+/// token is burned only here, so this rule reads the Vault itself rather
+/// than trusting the spend. Spending the Vault runs `validate_redeem`, the
+/// only spend rule a `Sold` datum passes, which checks the payout.
+pub fn validate_redeem_mint(
+  self: Transaction,
+  own_policy: PolicyId,
+  id: ByteArray,
+) -> Bool {
+  expect Some(state) = list.find(
+    self.inputs,
+    fn(input) {
+      assets.quantity_of(input.output.value, own_policy, state_name(id)) == 1
+    },
+  )
+  expect Sold { shares_left, .. } = sold_datum(state.output)
+  and {
+    state.output.address.payment_credential == Script(own_policy),
+    is_redeem_burn(self.mint, own_policy, id, shares_left),
   }
 }

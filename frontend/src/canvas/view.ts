@@ -2,10 +2,13 @@
 // percentages first, raw Share counts second (DESIGN.md).
 
 import {
+  type Holding,
   type OpenCanvasDatum,
+  type SoldCanvasDatum,
   formatAmount,
   formatPercent,
   paymentAssetLabel,
+  redemptionPayout,
   saleSplit,
   shareAllotment,
   totalShares,
@@ -92,5 +95,48 @@ export function buyPreview(d: OpenCanvasDatum, feeBps: number, mainnet = false) 
     vault: money(vault),
     claimsLeft: d.cap - d.claimsMade,
     claimedPercent: formatPercent(d.sharesMinted, totalShares(d.cap)),
+  }
+}
+
+/** One row of My Shares: ownership first, the raw Share count second. */
+export type HoldingView =
+  | { state: 'open'; percent: string; shares: string; value: string }
+  | { state: 'sold'; percent: string; shares: string; value: string }
+
+/**
+ * A holding as My Shares shows it. Before a Sale: the percentage of the
+ * claimed Shares and its value at the Asking price. After: the percentage of
+ * the Shares still in the Vault and what redeeming them all pays.
+ */
+export function holdingView(h: Holding, mainnet = false): HoldingView {
+  const d = h.canvas.datum
+  const unit = paymentAssetLabel(d.paymentAsset, mainnet)
+  const shares = `${h.shares.toLocaleString('en-US')} Share${h.shares === 1n ? '' : 's'}`
+  if (d.state === 'open')
+    return {
+      state: 'open',
+      percent: formatPercent(h.shares, d.sharesMinted),
+      shares,
+      value: `${formatAmount((d.askingPrice * h.shares) / d.sharesMinted)} ${unit}`,
+    }
+  const x = h.shares < d.sharesLeft ? h.shares : d.sharesLeft
+  return {
+    state: 'sold',
+    percent: formatPercent(x, d.sharesLeft),
+    shares,
+    value: `${formatAmount(redemptionPayout(d.fundsLeft, d.sharesLeft, x))} ${unit}`,
+  }
+}
+
+/** The Redeem panel for `x` Shares (DESIGN.md: calm, exact). */
+export function redeemPreview(d: SoldCanvasDatum, x: bigint, mainnet = false) {
+  const unit = paymentAssetLabel(d.paymentAsset, mainnet)
+  const valid = x > 0n && x <= d.sharesLeft
+  return {
+    vault: `${formatAmount(d.fundsLeft)} ${unit}`,
+    sharesLeft: d.sharesLeft.toLocaleString('en-US'),
+    percent: valid ? formatPercent(x, d.sharesLeft) : null,
+    payout: valid ? `${formatAmount(redemptionPayout(d.fundsLeft, d.sharesLeft, x))} ${unit}` : null,
+    last: x === d.sharesLeft,
   }
 }

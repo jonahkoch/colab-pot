@@ -270,3 +270,14 @@ main { padding: var(--space-6) var(--space-5); max-width: 1100px; margin: 0 auto
 .creator-controls { border-top: var(--sticker-border); padding-top: var(--space-2); display: grid; gap: var(--space-2); }
 .creator-controls summary { cursor: pointer; font-weight: 600; }
 .creator-controls[open] summary { margin-bottom: var(--space-2); }
+
+/* My Shares / Redeem (ticket 07): calm money panels, a plain holding list. */
+.my-shares { display: grid; gap: var(--space-3); max-width: 40rem; }
+.redeem-panel { display: grid; gap: var(--space-3); }
+.redeem-panel .money-row .input { max-width: 10rem; text-align: right; }
+.holding-list { list-style: none; padding: 0; margin: 0; display: grid; gap: var(--space-2); }
+.holding-row button.card-link {
+  all: unset; cursor: pointer; display: grid; grid-template-columns: 1fr auto; gap: var(--space-1) var(--space-3);
+  padding: var(--space-3); border: 1px solid var(--money-line); border-radius: var(--radius-md);
+}
+.holding-row .muted { grid-column: 1 / -1; }

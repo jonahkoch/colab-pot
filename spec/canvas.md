@@ -4,8 +4,8 @@ A **Canvas** is the shared project people contribute to and that is sold as one
 thing. Its ownership is split into **Shares** on a Halving schedule (ADR 0001).
 This document covers the `canvas` script, the **Open** action (ticket 03), and
 Claim requests and the **Claim** action (ticket 04), **Raise price** and
-**Cancel** (ticket 05), and **Buy** / Buyout (ticket 06). Redeem is added by
-ticket 07.
+**Cancel** (ticket 05), **Buy** / Buyout (ticket 06), and **Redeem**
+(ticket 07).
 
 ## Actors
 
@@ -14,6 +14,7 @@ ticket 07.
 | Creator | payment key (`creator`)  | Opens a Canvas and takes the first Claim; approves Claims (its own too) |
 | Contributor | payment-key address (`claimant`) | Requests a Claim for a Contribution; withdraws its own request |
 | Buyer   | none (anyone; the Creator too, as a Buyout) | Buys an Open Canvas at its Asking price |
+| Share holder | none (whoever holds Shares) | After a Sale, returns Shares for a pro-rata cut of the Vault |
 
 ## Assets
 
@@ -31,8 +32,8 @@ plus the 28-byte Canvas id (32 bytes, the ledger limit):
 | Token        | Name                 | Supply                       | Where it lives                         |
 |--------------|----------------------|------------------------------|----------------------------------------|
 | Canvas NFT   | `"Cnvs" ++ canvas_id` | exactly 1                    | state UTxO until a Sale, then the Buyer |
-| State token  | `"Stat" ++ canvas_id` | exactly 1                    | always the state UTxO                  |
-| Share        | `"Shrs" ++ canvas_id` | `shares_minted`, at most 2^cap − 1 | holders' wallets                 |
+| State token  | `"Stat" ++ canvas_id` | exactly 1                    | always the state UTxO (the Vault after a Sale); burned at Cancel or the last Redemption |
+| Share        | `"Shrs" ++ canvas_id` | `shares_minted`, at most 2^cap − 1; after a Sale, `shares_left` | holders' wallets; burned when redeemed |
 
 The Canvas NFT carries CIP-25 (label 721, version 2) metadata minted with it:
 `name`, `image = ipfs://<seed CID>` (split into 64-byte strings), `mediaType`,
@@ -61,11 +62,13 @@ can share one reference script.
     where `seed_image` is the seed image's IPFS CID (UTF-8 bytes).
   - `Sold { payment_asset, funds_left, shares_left }`: the Vault, after a Sale.
 - **Mint redeemer**: `OpenCanvas { seed: OutputReference, state_output: Int }` (0)
-  | `ClaimShares` (1) | `CancelCanvas { canvas_id }` (2).
+  | `ClaimShares` (1) | `CancelCanvas { canvas_id }` (2) | `RedeemShares { canvas_id }` (3).
 - **Spend redeemer**: `Claim` (0) | `RaisePrice { new_price, state_output }` (1)
-  | `Cancel` (2) | `Buy { vault_output }` (3). `Claim` must stay index 0: the
-  ClaimShares mint recognises a Claim spend by its encoding. Ticket 07 appends
-  Redeem.
+  | `Cancel` (2) | `Buy { vault_output }` (3) | `Redeem { vault_output }` (4).
+  `Claim` must stay index 0: the ClaimShares mint recognises a Claim spend by
+  its encoding.
+- Ticket 07 changed the script (new redeemers), so Canvases opened under
+  ticket 06's script stay locked: devnet / test only.
 - Ticket 04 changed the script (a new parameter and the spend rules), so
   Canvases opened under ticket 03's script stay locked: devnet / test only.
 
@@ -238,6 +241,51 @@ off-chain builder (`FEE_OUTPUT_MIN_LOVELACE`, 2 tADA), paid by the Buyer.
 
 Off-chain: `buyParts`, `buyErrors`, `saleFee`, `saleSplit` (`off-chain/src/canvas.ts`).
 
+## Transaction: Redeem
+
+| Inputs | Reference inputs | Mint | Outputs | Signers |
+|--------|------------------|------|---------|---------|
+| Vault (`Redeem { vault_output }`), the holder's Shares and fees | — | `RedeemShares { canvas_id }`: −x Shares (and −1 state token on the last Redemption) | the Vault less the payout (not on the last Redemption); the payout → holder (change) | none |
+
+With the Vault's `Sold { payment_asset, funds_left, shares_left }` datum and
+x Shares returned, the payout is
+
+```
+payout = floor(funds_left × x ÷ shares_left)      -- = funds_left when x = shares_left
+```
+
+Spend rule (`validate_redeem`): the Vault holds a `Sold` datum, and the
+transaction must
+
+1. burn x of this Canvas's Shares, 0 < x ≤ `shares_left`, and nothing else
+   under the Canvas policy, except that it burns the state token too exactly
+   when x = `shares_left`;
+2. unless x = `shares_left`, continue the Vault at `outputs[vault_output]`: the
+   same address, no reference script, exactly the state token plus the
+   Payment asset it held less `payout` (for tADA: exactly its lovelace less
+   `payout`; otherwise at least its lovelace), and the inline datum
+   `Sold { payment_asset, funds_left − payout, shares_left − x }`.
+
+Mint rule (`validate_redeem_mint`, `RedeemShares { canvas_id }`): the
+transaction spends an input at the Canvas script holding that Canvas's state
+token with a `Sold` datum, and burns exactly what rule 1 allows for its
+`shares_left`. It reads the Vault itself rather than trusting the spend,
+because it may burn the state token. Spending the Vault also runs
+`validate_redeem`, the only spend rule a `Sold` datum passes, which checks
+the payout.
+
+Anyone holding Shares may redeem, any number of them, with no deadline. No
+signature is needed: whoever returns the Shares builds the transaction and
+takes the payout as change. Each payout rounds down, so the rounding dust
+stays in the Vault; the last Redemption (x = `shares_left`) takes everything
+left, the dust and the Vault's own lovelace included, and closes the Vault.
+One Redemption per transaction: the Canvas policy has one mint redeemer per
+transaction, and it names one Canvas.
+
+Off-chain: `redemptionPayout`, `redeemErrors`, `redeemParts`, `holdingsIn`,
+`getHoldings` (`off-chain/src/canvas.ts`). Frontend: My Shares
+(`frontend/src/canvas/MyShares.tsx`).
+
 ## Invariants
 
 - **One Canvas per seed.** Tokens of a Canvas id can only be minted in the
@@ -258,6 +306,10 @@ Off-chain: `buyParts`, `buyErrors`, `saleFee`, `saleSplit` (`off-chain/src/canva
   `shares_minted` of that moment.
 - **The Vault holds what Share holders are owed**: exactly `funds_left` of the
   Payment asset (plus the state UTxO's own lovelace when it isn't tADA).
+- **Redemptions pay out exactly the Vault.** Whatever the order and size of
+  Redemptions, their payouts add up to the `funds_left` of the Sale; no
+  payout before the last exceeds its exact pro-rata cut of what is left, and
+  the last takes the rounding dust. Only after a Sale (`Sold` datum).
 
 ## Tests
 
@@ -290,3 +342,19 @@ Off-chain: `buyParts`, `buyErrors`, `saleFee`, `saleSplit` (`off-chain/src/canva
   then a Buyer buys (Vault, fee output and NFT checked); rejected: paying less,
   skipping the fee, keeping the NFT in the Vault, buying a Sold Canvas; the
   Creator buys out a Canvas whose Shares are partly held by someone else.
+- Aiken: `on-chain/lib/colab/redeem.test.ak`: property tests running random
+  Redemption sequences (any order, any size, few or 2^30 Shares, tADA and a
+  stablecoin) through both halves of the Redeem rule, checking every step is
+  accepted, no early payout beats its pro-rata cut, and the total paid is
+  exactly the Vault; accept / reject cases: partial, single-Share and last
+  Redemptions; rejected: over-redeeming, redeeming before a Sale (spend and
+  mint), taking more than the payout, wrong `funds_left` / `shares_left`,
+  burning nothing, minting Shares, keeping the state token on the last
+  Redemption or burning it early, burning another Canvas's Shares or extra
+  tokens, moving the Vault, a mint without the Vault.
+- Devnet e2e: `off-chain/src/redeem.integration.test.ts`: a Claim and a Sale,
+  then a Contributor redeems 1 Share and then 3, and the Creator redeems the
+  last 8, closing the Vault (state token burned, payouts add up to the
+  Vault); rejected: redeeming before a Sale, taking more than the payout,
+  taking the payout of more Shares than are burned, redeeming more Shares
+  than held.
