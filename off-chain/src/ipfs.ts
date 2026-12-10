@@ -1,9 +1,10 @@
 // Pinning a seed image or Contribution to IPFS through a configurable pinning
 // endpoint. Only the CID goes on chain. No key is built in: the caller passes
-// the endpoint and its auth header (from frontend/.env.local, never committed).
+// the endpoint and its auth header (from .env.local (repo root; Vite reads env from there), never committed).
 //
 // Supported endpoints, all "POST a multipart `file`, get the CID back":
-//   • Blockfrost IPFS (default): https://ipfs.blockfrost.io/api/v0/ipfs/add
+//   • Pinata (default): see below.
+//   • Blockfrost IPFS (shutting down): https://ipfs.blockfrost.io/api/v0/ipfs/add
 //     with header `project_id: ipfs…`. Blockfrost's add doesn't pin, so this
 //     also calls …/ipfs/pin/add/{cid}.
 //   • Pinata: https://api.pinata.cloud/pinning/pinFileToIPFS with
@@ -11,6 +12,8 @@
 //   • A Kubo node: http://127.0.0.1:5001/api/v0/add?pin=true (no auth).
 
 export const BLOCKFROST_IPFS_ADD = "https://ipfs.blockfrost.io/api/v0/ipfs/add";
+/** The default pinning endpoint (Blockfrost is shutting down). */
+export const PINATA_PIN_FILE = "https://api.pinata.cloud/pinning/pinFileToIPFS";
 
 export type PinningEndpoint = {
   /** URL that accepts a multipart upload with a `file` field. */

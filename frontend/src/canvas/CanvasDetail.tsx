@@ -20,6 +20,7 @@ import { shortAddress } from '../wallet/network'
 import { type Chain, imageUrl, pinningEndpoint } from './chain'
 import type { Protocol } from './OpenCanvas'
 import { BuyPanel } from './BuyPanel'
+import { ClaimHistory } from './ClaimHistory'
 import { RemixTree } from './RemixTree'
 import { ShareBar } from './ShareBar'
 import { canvasCard, claimPreview } from './view'
@@ -55,7 +56,7 @@ export function CanvasDetail({ chain, protocol, canvas, wallet, walletAddress, o
     try {
       const [r, h] = await Promise.all([
         listClaimRequests(chain.provider, chain.networkId, canvas),
-        getClaimHistory(chain.provider as never, canvas),
+        getClaimHistory(chain.provider as never, canvas, chain.networkId),
       ])
       setRequests(r)
       setHistory(h)
@@ -78,6 +79,8 @@ export function CanvasDetail({ chain, protocol, canvas, wallet, walletAddress, o
         <p className="muted">
           Vault: {formatAmount(d.fundsLeft)} {paymentAssetLabel(d.paymentAsset, mainnet)} for {d.sharesLeft.toLocaleString('en-US')} Shares
         </p>
+        <h2>Claim history</h2>
+        <ClaimHistory history={history} cap={null} />
       </section>
     )
 
@@ -115,6 +118,8 @@ export function CanvasDetail({ chain, protocol, canvas, wallet, walletAddress, o
           <ShareBar bar={card.bar} />
           <h2>Remix tree</h2>
           <RemixTree tree={tree} />
+          <h2>Claim history</h2>
+          <ClaimHistory history={history} cap={d.cap} />
         </div>
       </div>
 

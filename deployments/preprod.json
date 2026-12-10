@@ -1,0 +1,36 @@
+{
+  "network": "preprod",
+  "settings": {
+    "seed": {
+      "txHash": "7404d2db2eeaf90a0d2d90e4f88fa37ad2c060d4de820fe41c9429d7a4dc70ea",
+      "outputIndex": 0
+    },
+    "adminKeyHash": "9b3e88108ba4883be5547434f524ad6001ea7aa145e6eb5ab9922a04",
+    "applyDelayMs": 3600000,
+    "policyId": "e18b77e701b0b611f17a97dc1bfb30d47d28e1fff7759c0f07c94639",
+    "address": "addr_test1wrsckal8qxctvy0302tacxlmxr28628pllmht8q0qly5vwgjtm46t",
+    "launchTx": "a4e481e1d5936d10eb1d349a147c30d7b8ac5618835917a3a60c4887b5c5db5f"
+  },
+  "canvas": {
+    "policyId": "bebaed09fdb91dd9914579c39bf9bdceaf49399e4d6e4753ebd4fc53",
+    "address": "addr_test1wzlt4mgflku3mkv3g4uu8xlehh827jfenexku36na020c5ca466l6",
+    "claimRequestHash": "2246f10ab9a09d4b045d355fd806f20e09ad520f0e512055faca22b3",
+    "claimRequestAddress": "addr_test1wq3ydug2hxsf6jcyt564lkqx7g8qnt2jpu89zgz4lt9z9vc4f5tc9"
+  },
+  "demo": {
+    "open": "598b2916903fa7269bcc6dd43272d4bc551d2e314f1da250933f434b34eaca07",
+    "canvasId": "58ae4aaf8999856fdf5cc4257441542ef1488c7dd25494cbbdc6636f",
+    "claims": [
+      "5813deb019ce42ab675af3aa85c05ed002eafea5028e84bd188fceb22e615c36",
+      "488a41b18c24b07873874211b7347a0eb17c91cbac17844b5990e887041f4add",
+      "a24ae0a27a878c003f8e497c12d791faa3994a68a8452c1165369632d3ec13b1",
+      "02b466409e884f0f2d5de73890890dae391ffbefd265b804ba22c227d0f6c22b"
+    ],
+    "buy": "7d66ab90f77651fe0f5e899d81386fa3ef85b41eb74ec687ec6948923a68a607",
+    "redeems": [
+      "e1a904cc21b12cc662d8e972c693e9963d8f4f0ca602577d98ee8db42e34a243",
+      "620e5927900d0d56283bf0d2f9bf70a85edb34fedd25353d6e06631cb3032d85",
+      "4739f3f6a5b4a0b1fb177686fd149364d61ffc6bbd1332ce128df04589fde3e4"
+    ]
+  }
+}

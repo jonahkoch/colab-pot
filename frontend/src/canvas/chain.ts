@@ -1,5 +1,5 @@
 // The frontend's chain connection and protocol configuration, from the root
-// .env (CARDANO_NETWORK) and frontend/.env.local (VITE_*). Everything VITE_* is
+// .env (CARDANO_NETWORK) and .env.local (repo root; Vite reads env from there) (VITE_*). Everything VITE_* is
 // bundled into public JS: use a throwaway, rate-limited key.
 
 import {
@@ -12,7 +12,7 @@ import {
 import {
   type PinningEndpoint,
   type ProtocolSettings,
-  BLOCKFROST_IPFS_ADD,
+  PINATA_PIN_FILE,
   canvasScript,
   ipfsUrl,
   parseHeader,
@@ -30,9 +30,16 @@ export type Chain = {
 }
 
 export function connectChain(network: Network, env: ImportMetaEnv = import.meta.env): Chain {
+  // A Blockfrost-compatible URL (e.g. Demeter's, key in the hostname) wins, then a
+  // Blockfrost project id, then keyless Koios (which can't serve the Claim history).
+  const url = (env.VITE_BLOCKFROST_URL ?? '').trim()
   const key = (env.VITE_BLOCKFROST_PROJECT_ID ?? '').trim()
   const provider =
-    key !== '' ? new BlockfrostProvider(key) : new KoiosProvider(network === 'mainnet' ? 'api' : network)
+    url !== ''
+      ? new BlockfrostProvider(url)
+      : key !== ''
+        ? new BlockfrostProvider(key)
+        : new KoiosProvider(network === 'mainnet' ? 'api' : network)
   return {
     network,
     networkId: network === 'mainnet' ? 1 : 0,
@@ -47,9 +54,9 @@ export function settingsPolicyId(env: ImportMetaEnv = import.meta.env): string |
   return /^[0-9a-f]{56}$/.test(id) ? id : null
 }
 
-/** The configured pinning endpoint (Blockfrost IPFS unless overridden). */
+/** The configured pinning endpoint (Pinata unless overridden). */
 export function pinningEndpoint(env: ImportMetaEnv = import.meta.env): PinningEndpoint {
-  const url = (env.VITE_IPFS_PIN_URL ?? '').trim() || BLOCKFROST_IPFS_ADD
+  const url = (env.VITE_IPFS_PIN_URL ?? '').trim() || PINATA_PIN_FILE
   return { url, headers: parseHeader(env.VITE_IPFS_PIN_HEADER) }
 }
 

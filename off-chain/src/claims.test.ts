@@ -1,10 +1,18 @@
 import { deserializeAddress, serializeData } from "@meshsdk/core";
 import { describe, expect, it } from "vitest";
 
-import { type Canvas, type OpenCanvasDatum, canvasPolicyId, canvasScript, newCanvasDatum } from "./canvas.js";
+import {
+  type Canvas,
+  type OpenCanvasDatum,
+  canvasDatumToData,
+  canvasPolicyId,
+  canvasScript,
+  newCanvasDatum,
+} from "./canvas.js";
 import {
   type ClaimRequestDatum,
-  claimRecordFromMetadata,
+  type TxUtxos,
+  claimRecordFromTx,
   claimRequestAddress,
   claimRequestHash,
   claimRequestToData,
@@ -81,16 +89,27 @@ describe("Claim", () => {
   });
 });
 
-describe("Claim metadata", () => {
-  it("reads a Claim record, joining 64-byte chunks", () => {
-    const record = claimRecordFromMetadata("ab", {
-      canvas: request.canvasId,
-      claim: 1,
-      shares: 4,
-      contribution: remix,
-      parent: seed,
-      claimant: [claimant.slice(0, 64), claimant.slice(64)],
-    });
+describe("Claim history from chain data", () => {
+  const stateUnit = request.canvasPolicy + "53746174" + request.canvasId;
+  const canvasAddr = "addr_test1wcanvas";
+  const requestAddr = "addr_test1wrequest";
+  const ref = { id: request.canvasId, policyId: request.canvasPolicy, stateUnit };
+  const at = (address: string, datum: unknown, unit?: string) => ({
+    address,
+    amount: [{ unit: "lovelace", quantity: "3000000" }, ...(unit ? [{ unit, quantity: "1" }] : [])],
+    inline_datum: serializeData(datum as never),
+  });
+  const claimTx = (before: Canvas["datum"], after: Canvas["datum"], req: ClaimRequestDatum = request): TxUtxos => ({
+    inputs: [
+      at(canvasAddr, canvasDatumToData(before), stateUnit),
+      at(requestAddr, claimRequestToData(req)),
+      { ...at(canvasAddr, canvasDatumToData(before), stateUnit), reference: true },
+    ],
+    outputs: [at(canvasAddr, canvasDatumToData(after), stateUnit)],
+  });
+
+  it("reads a Claim: index, Shares, Contribution, claimant and approver", () => {
+    const record = claimRecordFromTx("ab", claimTx(open, nextClaimDatum(open)), ref, requestAddr, 0);
     expect(record).toEqual({
       txHash: "ab",
       canvasId: request.canvasId,
@@ -99,8 +118,29 @@ describe("Claim metadata", () => {
       contribution: remix,
       parent: seed,
       claimant,
+      approver: open.creator,
     });
-    expect(claimRecordFromMetadata("ab", { hello: 1 })).toBeNull();
+  });
+
+  it("ignores a price raise (claims_made unchanged)", () => {
+    const tx = claimTx(open, { ...open, askingPrice: open.askingPrice + 1n });
+    expect(claimRecordFromTx("ab", tx, ref, requestAddr, 0)).toBeNull();
+  });
+
+  it("ignores a Buy (the state becomes Sold)", () => {
+    const tx = claimTx(open, { state: "sold", paymentAsset: ADA, fundsLeft: 99n, sharesLeft: 8n });
+    expect(claimRecordFromTx("ab", tx, ref, requestAddr, 0)).toBeNull();
+  });
+
+  it("ignores a request for another Canvas", () => {
+    const tx = claimTx(open, nextClaimDatum(open), { ...request, canvasId: "02".repeat(28) });
+    expect(claimRecordFromTx("ab", tx, ref, requestAddr, 0)).toBeNull();
+  });
+
+  it("ignores a transaction without exactly one request", () => {
+    const tx = claimTx(open, nextClaimDatum(open));
+    tx.inputs = tx.inputs.filter((i) => i.address !== requestAddr);
+    expect(claimRecordFromTx("ab", tx, ref, requestAddr, 0)).toBeNull();
   });
 });
 

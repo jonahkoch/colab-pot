@@ -35,6 +35,7 @@ import {
   canvasPolicyId,
   chunks,
   claimRequestScript,
+  decodeCanvasDatum,
   shareAllotment,
 } from "./canvas.js";
 import type { Blueprint } from "./contract.js";
@@ -293,24 +294,68 @@ export type ClaimRecord = {
   contribution: string;
   parent: string;
   claimant: string;
+  /** Payment key hash that approved the Claim: the Creator (the Claim rule requires its signature). */
+  approver: string;
 };
 
-const joined = (v: unknown) => (Array.isArray(v) ? v.join("") : String(v ?? ""));
+/** One input or output of a Blockfrost-style `txs/{hash}/utxos` answer. */
+export type TxUtxoEntry = {
+  address: string;
+  amount: { unit: string; quantity: string }[];
+  inline_datum?: string | null;
+  collateral?: boolean;
+  reference?: boolean;
+};
+export type TxUtxos = { inputs: TxUtxoEntry[]; outputs: TxUtxoEntry[] };
 
-/** A Claim's metadata record (the JSON value under `CLAIM_METADATA_LABEL`), or null. */
-export function claimRecordFromMetadata(txHash: string, json: unknown): ClaimRecord | null {
-  const m = json as Record<string, unknown> | null;
-  if (!m || typeof m !== "object" || typeof m.canvas !== "string") return null;
-  const claimIndex = Number(m.claim);
-  if (!Number.isInteger(claimIndex)) return null;
+const holdsUnit = (e: TxUtxoEntry, unit: string) => e.amount.some((a) => a.unit === unit && a.quantity === "1");
+
+function openDatumOf(e: TxUtxoEntry | undefined): OpenCanvasDatum | null {
+  if (!e?.inline_datum) return null;
+  try {
+    const d = decodeCanvasDatum(e.inline_datum);
+    return d.state === "open" ? d : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The Claim a transaction made on `canvas`, read from its inputs and outputs
+ * only (no metadata, which no validator checks), or null if it was not a Claim.
+ * A Claim spends the state UTxO (Open, claims_made = n) into one with
+ * claims_made = n + 1, and consumes exactly one Claim request for this Canvas.
+ */
+export function claimRecordFromTx(
+  txHash: string,
+  utxos: TxUtxos,
+  canvas: Pick<Canvas, "id" | "policyId" | "stateUnit">,
+  requestAddress: string,
+  networkId: 0 | 1,
+): ClaimRecord | null {
+  const inputs = (utxos.inputs ?? []).filter((i) => !i.collateral && !i.reference);
+  const outputs = (utxos.outputs ?? []).filter((o) => !o.collateral);
+  const before = openDatumOf(inputs.find((i) => holdsUnit(i, canvas.stateUnit)));
+  const after = openDatumOf(outputs.find((o) => holdsUnit(o, canvas.stateUnit)));
+  if (!before || !after || after.claimsMade !== before.claimsMade + 1) return null;
+  const requests = inputs.filter((i) => i.address === requestAddress);
+  if (requests.length !== 1 || !requests[0].inline_datum) return null;
+  let request: ClaimRequestDatum;
+  try {
+    request = decodeClaimRequest(requests[0].inline_datum, networkId);
+  } catch {
+    return null;
+  }
+  if (request.canvasPolicy !== canvas.policyId || request.canvasId !== canvas.id) return null;
   return {
     txHash,
-    canvasId: m.canvas,
-    claimIndex,
-    shares: BigInt(String(m.shares ?? "0")),
-    contribution: joined(m.contribution),
-    parent: joined(m.parent),
-    claimant: joined(m.claimant),
+    canvasId: canvas.id,
+    claimIndex: before.claimsMade,
+    shares: after.sharesMinted - before.sharesMinted,
+    contribution: request.contribution,
+    parent: request.parent,
+    claimant: request.claimant,
+    approver: before.creator,
   };
 }
 
@@ -318,13 +363,16 @@ export function claimRecordFromMetadata(txHash: string, json: unknown): ClaimRec
 type RestFetcher = IFetcher & { get(url: string): Promise<unknown> };
 
 /**
- * The Claims recorded for a Canvas, oldest first, read from the metadata of
- * the transactions that moved its state token (Blockfrost-style REST).
- * Metadata is not checked on chain: a record counts only if its transaction
- * minted that Canvas's Shares, i.e. it was a real Claim, so this keeps only
- * transactions of the state token. Returns [] when the provider can't answer.
+ * The Claims made on a Canvas, oldest first, rebuilt from chain data only:
+ * every transaction that moved its state token, read through
+ * `claimRecordFromTx`. Returns [] when the provider can't answer.
  */
-export async function getClaimHistory(fetcher: RestFetcher, canvas: Pick<Canvas, "id" | "stateUnit">): Promise<ClaimRecord[]> {
+export async function getClaimHistory(
+  fetcher: RestFetcher,
+  canvas: Pick<Canvas, "id" | "policyId" | "stateUnit">,
+  networkId: 0 | 1,
+  requestAddress: string = claimRequestAddress(networkId),
+): Promise<ClaimRecord[]> {
   let txs: { tx_hash: string }[];
   try {
     txs = (await fetcher.get(`assets/${canvas.stateUnit}/transactions?order=asc&count=100`)) as { tx_hash: string }[];
@@ -333,15 +381,14 @@ export async function getClaimHistory(fetcher: RestFetcher, canvas: Pick<Canvas,
   }
   const records: ClaimRecord[] = [];
   for (const { tx_hash } of Array.isArray(txs) ? txs : []) {
-    let meta: { label: string; json_metadata: unknown }[];
+    let utxos: TxUtxos;
     try {
-      meta = (await fetcher.get(`txs/${tx_hash}/metadata`)) as typeof meta;
+      utxos = (await fetcher.get(`txs/${tx_hash}/utxos`)) as TxUtxos;
     } catch {
       continue;
     }
-    const entry = (Array.isArray(meta) ? meta : []).find((m) => String(m.label) === String(CLAIM_METADATA_LABEL));
-    const record = entry && claimRecordFromMetadata(tx_hash, entry.json_metadata);
-    if (record && record.canvasId === canvas.id) records.push(record);
+    const record = claimRecordFromTx(tx_hash, utxos, canvas, requestAddress, networkId);
+    if (record) records.push(record);
   }
   return records.sort((a, b) => a.claimIndex - b.claimIndex);
 }
