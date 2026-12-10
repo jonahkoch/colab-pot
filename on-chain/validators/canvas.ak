@@ -10,9 +10,10 @@ use cardano/assets.{AssetName, PolicyId}
 use cardano/transaction.{OutputReference, Transaction}
 use colab/canvas_rules.{
   Buy, Cancel, CancelCanvas, CanvasDatum, CanvasMint, CanvasSpend, Claim,
-  ClaimShares, OpenCanvas, RaisePrice, validate_buy, validate_cancel_mint,
-  validate_cancel_spend, validate_claim, validate_claim_mint, validate_open,
-  validate_raise_price,
+  ClaimShares, OpenCanvas, RaisePrice, Redeem, RedeemShares, validate_buy,
+  validate_cancel_mint, validate_cancel_spend, validate_claim,
+  validate_claim_mint, validate_open, validate_raise_price, validate_redeem,
+  validate_redeem_mint,
 }
 use colab/settings
 
@@ -22,7 +23,6 @@ validator canvas(
   claim_request_hash: ByteArray,
 ) {
   mint(redeemer: CanvasMint, own_policy: PolicyId, self: Transaction) {
-    // Redeem adds a redeemer in ticket 07.
     when redeemer is {
       OpenCanvas { seed, state_output } ->
         validate_open(
@@ -35,10 +35,11 @@ validator canvas(
       ClaimShares -> validate_claim_mint(self, own_policy)
       CancelCanvas { canvas_id } ->
         validate_cancel_mint(self, own_policy, canvas_id)
+      RedeemShares { canvas_id } ->
+        validate_redeem_mint(self, own_policy, canvas_id)
     }
   }
 
-  // Redeem arrives in ticket 07 as its own branch.
   spend(
     datum: Option<CanvasDatum>,
     redeemer: CanvasSpend,
@@ -69,6 +70,7 @@ validator canvas(
           settings.read(self, settings_policy, settings_token_name),
           vault_output,
         )
+      Redeem { vault_output } -> validate_redeem(self, own_ref, vault_output)
     }
   }
 

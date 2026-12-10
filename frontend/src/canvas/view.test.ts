@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { ADA } from 'colab-pot-off-chain'
-import { buyPreview, canvasCard, claimPreview, openPreview, shareBar } from './view'
+import type { Canvas } from 'colab-pot-off-chain'
+import { buyPreview, canvasCard, claimPreview, holdingView, openPreview, redeemPreview, shareBar } from './view'
 
 describe('shareBar', () => {
   it('splits a new Canvas into claimed, next Claim and unclaimed tail', () => {
@@ -59,5 +60,46 @@ describe('buyPreview', () => {
       price: '300 tADA', fee: '3 tADA', feePercent: '1%', vault: '297 tADA',
       claimsLeft: 2, claimedPercent: '75%',
     })
+  })
+})
+
+describe('holdingView', () => {
+  const base = { id: 'ab', policyId: 'cd', nftUnit: 'n', stateUnit: 's', shareUnit: 'sh', stateUtxo: {} as never, holdsNft: true }
+  it('shows an Open Canvas holding as a share of the claimed Shares at the Asking price', () => {
+    const canvas: Canvas = {
+      ...base,
+      datum: {
+        state: 'open', creator: '', seedImage: 'cid', paymentAsset: ADA,
+        askingPrice: 300_000_000n, cap: 4, claimsMade: 2, sharesMinted: 12n,
+      },
+    }
+    expect(holdingView({ canvas, shares: 4n })).toEqual({
+      state: 'open', percent: '33.33%', shares: '4 Shares', value: '100 tADA',
+    })
+  })
+  it('shows a Sold Canvas holding as its cut of the Vault', () => {
+    const canvas: Canvas = {
+      ...base, holdsNft: false,
+      datum: { state: 'sold', paymentAsset: ADA, fundsLeft: 297_000_000n, sharesLeft: 12n },
+    }
+    expect(holdingView({ canvas, shares: 1n })).toEqual({
+      state: 'sold', percent: '8.33%', shares: '1 Share', value: '24.75 tADA',
+    })
+  })
+})
+
+describe('redeemPreview', () => {
+  const d = { state: 'sold' as const, paymentAsset: ADA, fundsLeft: 100n, sharesLeft: 3n }
+  it('rounds the payout down', () => {
+    expect(redeemPreview(d, 1n)).toEqual({
+      vault: '0.0001 tADA', sharesLeft: '3', percent: '33.33%', payout: '0.000033 tADA', last: false,
+    })
+  })
+  it('gives the last holder everything', () => {
+    expect(redeemPreview(d, 3n)).toMatchObject({ payout: '0.0001 tADA', last: true })
+  })
+  it('has no payout outside 1..sharesLeft', () => {
+    expect(redeemPreview(d, 4n).payout).toBeNull()
+    expect(redeemPreview(d, 0n).payout).toBeNull()
   })
 })
