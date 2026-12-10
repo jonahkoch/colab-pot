@@ -2,15 +2,16 @@
 
 A **Canvas** is the shared project people contribute to and that is sold as one
 thing. Its ownership is split into **Shares** on a Halving schedule (ADR 0001).
-This document covers the `canvas` script and the **Open** action (ticket 03).
-Claim, Raise price, Cancel, Buy and Redeem are added by tickets 04 to 07 and
-extend this document.
+This document covers the `canvas` script, the **Open** action (ticket 03), and
+Claim requests and the **Claim** action (ticket 04). Raise price, Cancel, Buy
+and Redeem are added by tickets 05 to 07 and extend this document.
 
 ## Actors
 
 | Actor   | Credential               | Powers (so far)                          |
 |---------|--------------------------|------------------------------------------|
-| Creator | payment key (`creator`)  | Opens a Canvas and takes the first Claim |
+| Creator | payment key (`creator`)  | Opens a Canvas and takes the first Claim; approves Claims (its own too) |
+| Contributor | payment-key address (`claimant`) | Requests a Claim for a Contribution; withdraws its own request |
 
 ## Assets
 
@@ -49,16 +50,20 @@ can share one reference script.
 
 - **Parameters**: `settings_policy`, `settings_token_name`: the Protocol
   settings instance (see [`protocol-settings.md`](protocol-settings.md)), read
-  as a reference input with `colab/settings.read`.
+  as a reference input with `colab/settings.read`; `claim_request_hash`: the
+  hash of the `claim_request` script (below), whose requests a Claim consumes.
+  Off-chain, `canvasScript` takes it from the same blueprint.
 - **State UTxO address**: the script's payment credential, no stake credential.
 - **Datum** (inline):
   - `Open { creator, seed_image, payment_asset, asking_price, cap, claims_made, shares_minted }`
     where `seed_image` is the seed image's IPFS CID (UTF-8 bytes).
   - `Sold { payment_asset, funds_left, shares_left }` (the Vault, ticket 06).
-- **Mint redeemer**: `OpenCanvas { seed: OutputReference, state_output: Int }`.
-- **Spend**: no spending action yet; every spend fails. (Ticket 04 adds Claim.
-  The script hash changes then, so Canvases opened under this version stay
-  locked: devnet / test only.)
+- **Mint redeemer**: `OpenCanvas { seed: OutputReference, state_output: Int }`
+  | `ClaimShares`.
+- **Spend redeemer**: `CanvasSpend = Claim` (tickets 05 to 07 add Raise price,
+  Cancel, Buy and Redeem as further constructors, each its own branch).
+- Ticket 04 changed the script (a new parameter and the spend rules), so
+  Canvases opened under ticket 03's script stay locked: devnet / test only.
 
 ### Rule: Open (`validate_open`)
 
@@ -80,6 +85,62 @@ The transaction must:
 The Creator's 2^(cap−1) Shares go wherever the Creator chooses (they sign); the
 off-chain builder sends them to the Creator's address.
 
+### Rule: ClaimShares (`validate_claim_mint`)
+
+The transaction spends an input at this script's address with the spend
+redeemer `Claim`. The Claim rule fixes exactly what is minted.
+
+### Rule: Claim (`validate_claim`)
+
+Spending a state UTxO with `Claim`. The transaction must:
+
+1. find the Canvas `Open` with `claims_made < cap` (so no Claim past the cap,
+   and none after a Sale, when the datum is `Sold`);
+2. be signed by `creator`;
+3. spend **exactly one** input at the `claim_request` script, with an inline
+   `ClaimRequest` datum for this Canvas (`canvas_policy` = this script,
+   `canvas_id` = the tail of the state token the input holds) and at least
+   the Protocol settings' `claim_request_deposit` in lovelace;
+4. mint under this policy exactly `{Shrs…: 2^(cap − 1 − claims_made)}` and
+   nothing else;
+5. pay at least those Shares to an output at the request's `claimant` address;
+6. carry the state UTxO forward: exactly one output holding this Canvas's
+   state token, at the same address, with no reference script, the same tokens
+   (Canvas NFT and state token), at least the same lovelace, and the inline
+   datum `Open { …same fields, claims_made + 1, shares_minted + allotment }`.
+
+The Creator may approve their own request: Claiming again needs a
+Contribution like any other Claim.
+
+## Validator: `claim_request`
+
+`on-chain/validators/claim_request.ak`, rules in `on-chain/lib/colab/requests.ak`.
+Not parameterized: one address holds every Canvas's Claim requests.
+
+- **Datum** (inline) `ClaimRequest { canvas_policy, canvas_id, contribution,
+  parent, claimant }`: the Canvas (policy id and id), the Contribution's IPFS
+  CID, the CID of the image it remixes (the seed image or another
+  Contribution), and the claimant's address. Contribution and parent form the
+  remix tree.
+- **Lovelace**: the Protocol settings' `claim_request_deposit`, raised to the
+  request output's min-UTxO when that is higher (a 2 ADA deposit is ~0.02 ADA
+  short for a base-address claimant). All of it goes back to the claimant.
+- **Redeemer** `RequestAction = Withdraw | Consume`.
+
+### Rule: Withdraw (`validate_withdraw`)
+
+The claimant's payment key signs. A claimant at a script address can't
+withdraw; the off-chain builder refuses to make such a request.
+
+### Rule: Consume (`validate_consume`)
+
+1. No other input of the transaction is at this script (one request per
+   transaction, so one refund can't be counted twice);
+2. the transaction mints Shares of the request's Canvas (`canvas_policy`,
+   `Shrs ++ canvas_id`), which only that Canvas's Claim can do;
+3. an output at the `claimant` address holds at least the lovelace the
+   request holds (the deposit comes back).
+
 ## Transaction: Open
 
 | Inputs              | Reference inputs | Mint                                   | Outputs                                                    |
@@ -91,6 +152,40 @@ checks the same rules before building. The seed image is pinned to IPFS first
 through a configurable endpoint (`off-chain/src/ipfs.ts`); only its CID goes on
 chain.
 
+## Transaction: Request a Claim
+
+| Inputs | Reference inputs | Mint | Outputs |
+|--------|------------------|------|---------|
+| Contributor's, fees | — | — | request UTxO at `claim_request` (deposit, `ClaimRequest` datum); change |
+
+Off-chain: `requestClaimParts` (`off-chain/src/claims.ts`); `requestClaimErrors`
+checks the Canvas is Open and below its cap, and that a Contribution and parent
+are given. The Contribution is pinned to IPFS first.
+
+## Transaction: Withdraw a Claim request
+
+| Inputs | Mint | Outputs | Signers |
+|--------|------|---------|---------|
+| request (`Withdraw`), fees | — | change (deposit back) | claimant |
+
+Off-chain: `withdrawRequestParts`.
+
+## Transaction: Claim (Creator approves)
+
+| Inputs | Reference inputs | Mint | Outputs | Signers |
+|--------|------------------|------|---------|---------|
+| state UTxO (`Claim`), request (`Consume`), Creator's fees | Settings UTxO | Shares 2^(cap−1−claims_made) (`ClaimShares`) | state UTxO (same value, datum +1 Claim); claimant: deposit + Shares; change | Creator |
+
+The transaction's metadata, label **6700**, records the Claim for the history
+and remix tree: `{ canvas, claim (claims_made before it), shares,
+contribution, parent, claimant }` (long strings split into 64-byte chunks).
+Metadata is not checked on chain; `getClaimHistory` reads it only from
+transactions that moved the Canvas's state token, where a Claim record can come
+only from the Creator's own Claim.
+
+Off-chain: `claimParts`, `claimErrors`, `listClaimRequests`, `getClaimHistory`,
+`remixTree`.
+
 ## Invariants
 
 - **One Canvas per seed.** Tokens of a Canvas id can only be minted in the
@@ -100,6 +195,12 @@ chain.
 - **One state token, one Canvas NFT**, both locked in the state UTxO at Open.
 - **Only allowed Payment assets and caps** (per the Protocol settings at Open).
 - Leaving the cap open means cap = 30 (2^30 = 1,073,741,824 Shares).
+- **Halving.** Claim number k (0 = the Creator's at Open) mints exactly
+  2^(cap − 1 − k) Shares; after the cap-th Claim, `shares_minted` = 2^cap − 1
+  and no Claim can take the last Share (the Unclaimed tail).
+- **Only the Creator approves Claims**, and only for a request of that Canvas.
+- **A deposit goes back only to its claimant**: on approval (Consume) or by
+  the claimant's own withdrawal.
 
 ## Tests
 
@@ -109,3 +210,15 @@ chain.
 - Devnet e2e: `off-chain/src/canvas.integration.test.ts`: open with cap 4 and
   with the cap left open; rejected: a disallowed Payment asset, cap 31, a second
   Open of the same Canvas.
+- Aiken: `on-chain/lib/colab/claim.test.ak`: a property test running a full
+  run of Claims through `validate_claim` for every cap 1..30 (each accepted,
+  allotments sum to 2^cap − 1, one Claim past the cap refused); accept / reject
+  cases for Claim (no Creator signature, past the cap, after Sale, wrong
+  allotment, wrong datum, tokens or lovelace taken from the state, Shares to
+  someone else, no / two / foreign / under-deposit / fake requests),
+  ClaimShares, Withdraw and Consume.
+- Devnet e2e: `off-chain/src/claims.integration.test.ts`: request, approve
+  (Shares and deposit to the claimant), the Creator Claims again, withdraw,
+  the last Claim; rejected: no Creator signature, wrong allotment, past the
+  cap, a withdrawal by someone else. Claim after Sale is covered by the Aiken
+  tests until ticket 06 adds Buy.

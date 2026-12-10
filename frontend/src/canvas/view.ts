@@ -63,3 +63,18 @@ export function openPreview(cap: number) {
     lastPercent: formatPercent(1n, total),
   }
 }
+
+/** What a Claim request would get if the Creator approved it next. */
+export function claimPreview(d: OpenCanvasDatum, deposit: bigint, mainnet = false) {
+  const total = totalShares(d.cap)
+  const open = d.claimsMade < d.cap
+  const shares = open ? shareAllotment(d.cap, d.claimsMade) : 0n
+  return {
+    open,
+    percent: open ? formatPercent(shares, total) : null,
+    shares: shares.toLocaleString('en-US'),
+    claimNumber: d.claimsMade + 1,
+    claimsLeft: d.cap - d.claimsMade,
+    deposit: `${formatAmount(deposit)} ${mainnet ? 'ADA' : 'tADA'}`,
+  }
+}
