@@ -1,3 +1,4 @@
+import { deserializeAddress } from '@meshsdk/core'
 import { type Canvas, listCanvases } from 'colab-pot-off-chain'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { CanvasDetail } from './canvas/CanvasDetail'
@@ -37,6 +38,14 @@ export default function App() {
     }
   }, [])
   useEffect(() => { void refresh() }, [refresh])
+
+  const creatorWallet = useMemo(
+    () =>
+      state.status === 'connected'
+        ? { wallet: state.wallet, keyHash: deserializeAddress(state.address).pubKeyHash }
+        : null,
+    [state],
+  )
 
   const walletLabel =
     state.status === 'connected' ? shortAddress(state.address, 10, 4) : 'Connect wallet'
@@ -85,6 +94,13 @@ export default function App() {
             mainnet={NETWORK === 'mainnet'}
             onOpen={() => setPage('open')}
             onSelect={(id) => setPage({ canvas: id })}
+            chain={chain}
+            script={protocol?.script ?? null}
+            wallet={creatorWallet}
+            onChanged={() => {
+              // Give the indexer a moment, then re-read the Canvases.
+              setTimeout(() => { void refresh() }, 20_000)
+            }}
           />
         ) : protocol ? (
           <OpenCanvas
