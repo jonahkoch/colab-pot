@@ -58,6 +58,23 @@ To use the web app, install a CIP-30 wallet (Eternl, Lace, …), switch it to **
 
 To submit transactions from the CLI, copy `off-chain/.env.example` to `off-chain/.env.local` and fill in `DEMETER_API_KEY` and a throwaway test `MNEMONIC`. With a local devnet running (`just -f devnet/Justfile dev`) no API key is needed.
 
+## Security notes
+
+We reviewed every validator (`protocol_settings`, `canvas`, `claim_request`) against the cardano-dev-skills `review-contract` checklist. It found nothing critical or high. The attack suite, `off-chain/src/attacks.integration.test.ts`, takes one Canvas through its whole lifecycle on a local devnet. At each stage it tries the cheats from tickets 03–07 and checks that the validators refuse every one (24 tests).
+
+What the checks cover:
+- **Double satisfaction.** A Claim consumes exactly one Claim request. Each fee output carries its Canvas id as a tag. The exact per-Canvas mint stops two Claims or two Redeems from sharing a transaction.
+- **Datum and value integrity.** Every continuing state output has its address, value and unchanged fields checked exactly. The state token only leaves the script when it is burned.
+- **Minting.** Every mint redeemer checks the complete mint under its policy, so there is no free minting.
+- **Lifecycle.** Each spend redeemer checks Open against Sold. A Sold Vault cannot be Claimed, re-priced or Cancelled. These cases are also in the attack suite.
+
+Known limits, accepted for this MVP:
+- **Settings trust (medium).** Claims and Buys read the live Protocol settings UTxO. If the settings admin retires it, Open Canvases can no longer be Claimed or Bought, though Cancel and Redeem still work. After the apply delay the admin can also raise the fee, up to 100%, for later Sales.
+- **Rounding (low).** Redeem payouts round down. Redeeming in small pieces can only pay less, and the last redeemer collects the leftover dust.
+- **Contention (low).** Each Canvas has a single state UTxO, so Claims and Redemptions on one Canvas happen one at a time.
+- **Locked funds (info).** Anything sent to the `canvas` or `claim_request` address without a valid datum is locked forever. A claimant whose address is a script cannot withdraw a request. The fee address must be a key address, because fee outputs carry a datum tag.
+- `giftcard.ak` is the scaffold's example validator and is never deployed.
+
 ## Network
 
 `CARDANO_NETWORK` in the committed root [`.env`](.env) picks the network for every component, including the frontend. It is `preprod`. See [`.env.example`](.env.example) for every variable.

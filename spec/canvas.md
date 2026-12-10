@@ -183,12 +183,13 @@ Off-chain: `withdrawRequestParts`.
 |--------|------------------|------|---------|---------|
 | state UTxO (`Claim`), request (`Consume`), Creator's fees | Settings UTxO | Shares 2^(cap−1−claims_made) (`ClaimShares`) | state UTxO (same value, datum +1 Claim); claimant: deposit + Shares; change | Creator |
 
-The transaction's metadata, label **6700**, records the Claim for the history
-and remix tree: `{ canvas, claim (claims_made before it), shares,
-contribution, parent, claimant }` (long strings split into 64-byte chunks).
-Metadata is not checked on chain; `getClaimHistory` reads it only from
-transactions that moved the Canvas's state token, where a Claim record can come
-only from the Creator's own Claim.
+The transaction's metadata (label **6700**) also records the Claim, `{ canvas, claim, shares,
+contribution, parent, claimant }`, which explorers can display. No validator checks that metadata, so the app never
+relies on it. `getClaimHistory` reconstructs each Claim from chain data alone (ticket 08). It reads every
+transaction that moved the Canvas's state token. A transaction counts as a Claim when it spends an `Open` state
+whose `claims_made = n` into one whose `claims_made = n + 1`, and consumes exactly one Claim request for this Canvas.
+The record takes the Shares from the change in `shares_minted`, and the Contribution, parent and claimant from
+that request. The approver is the Creator, since the Claim rule requires the Creator's signature (`claimRecordFromTx`).
 
 Off-chain: `claimParts`, `claimErrors`, `listClaimRequests`, `getClaimHistory`,
 `remixTree`.

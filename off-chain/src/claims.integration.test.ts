@@ -303,16 +303,18 @@ type Account = { wallet: MeshWallet; address: string; keyHash: string };
 
   it("reads the Claim history and the remix tree", async () => {
     const c = await canvas();
-    const history = await getClaimHistory(provider as never, c);
-    // Yaci Store may not serve asset transactions / tx metadata; check when it does.
+    const history = await getClaimHistory(provider as never, c, NETWORK_ID);
+    // Yaci Store may not serve asset transactions / tx UTxOs; check when it does.
     if (history.length > 0) {
       expect(history.map((h) => h.claimIndex)).toEqual([1, 2, 3]);
       expect(history.map((h) => h.shares)).toEqual([4n, 2n, 1n]);
+      const d = c.datum;
+      if (d.state === "open") expect(history.every((h) => h.approver === d.creator)).toBe(true);
       const tree = remixTree(SEED_CID, history, []);
       expect(tree.children.map((n) => n.cid)).toEqual([remixCid(1)]);
       expect(tree.children[0].children.map((n) => n.cid)).toEqual([remixCid(2)]);
     } else {
-      console.warn("Claim history: the devnet indexer returned no asset transactions / metadata");
+      console.warn("Claim history: the devnet indexer returned no asset transactions / tx UTxOs");
     }
   }, 120_000);
 });
