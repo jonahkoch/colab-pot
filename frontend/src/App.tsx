@@ -1,6 +1,13 @@
-import { useMemo, useState } from 'react'
+import { type Canvas, listCanvases } from 'colab-pot-off-chain'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { CanvasList } from './canvas/CanvasList'
+import { connectChain, loadProtocol, settingsPolicyId } from './canvas/chain'
+import { OpenCanvas, type Protocol } from './canvas/OpenCanvas'
 import { installedWallets, NETWORK, useWallet } from './wallet/useWallet'
 import { shortAddress } from './wallet/network'
+
+const chain = connectChain(NETWORK)
+const SETTINGS_POLICY = settingsPolicyId()
 
 type Page = 'canvases' | 'open'
 
@@ -10,6 +17,25 @@ export default function App() {
   const { state, connect, disconnect } = useWallet()
   // Wallet extensions inject on load; re-read whenever the drawer opens.
   const wallets = useMemo(() => (drawerOpen ? installedWallets() : []), [drawerOpen])
+
+  const [protocol, setProtocol] = useState<Protocol | null>(null)
+  const [canvases, setCanvases] = useState<Canvas[] | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(
+    SETTINGS_POLICY ? null : `coLab Pot isn't deployed on ${NETWORK} in this build: set VITE_SETTINGS_POLICY_ID.`,
+  )
+
+  const refresh = useCallback(async () => {
+    if (!SETTINGS_POLICY) return
+    try {
+      const p = await loadProtocol(chain, SETTINGS_POLICY)
+      setProtocol(p)
+      setCanvases(await listCanvases(chain.provider, p.script, chain.networkId))
+      setLoadError(null)
+    } catch (e) {
+      setLoadError(`Could not read Canvases on ${NETWORK}: ${e instanceof Error ? e.message : String(e)}`)
+    }
+  }, [])
+  useEffect(() => { void refresh() }, [refresh])
 
   const walletLabel =
     state.status === 'connected' ? shortAddress(state.address, 10, 4) : 'Connect wallet'
@@ -34,14 +60,27 @@ export default function App() {
 
       <main>
         {page === 'canvases' ? (
-          <section className="empty">
-            <h1>Canvases</h1>
-            <p>No Canvases yet. Open the first one.</p>
-          </section>
+          <CanvasList
+            canvases={canvases}
+            error={loadError}
+            mainnet={NETWORK === 'mainnet'}
+            onOpen={() => setPage('open')}
+          />
+        ) : protocol ? (
+          <OpenCanvas
+            chain={chain}
+            protocol={protocol}
+            wallet={state.status === 'connected' ? state.wallet : null}
+            onConnect={() => setDrawerOpen(true)}
+            onOpened={() => {
+              // Give the indexer a moment, then show the new Canvas in the list.
+              setTimeout(() => { void refresh().then(() => setPage('canvases')) }, 20_000)
+            }}
+          />
         ) : (
           <section className="empty">
             <h1>Open Canvas</h1>
-            <p>Coming soon.</p>
+            <p className={loadError ? 'error' : undefined}>{loadError ?? 'Loading Protocol settings…'}</p>
           </section>
         )}
       </main>

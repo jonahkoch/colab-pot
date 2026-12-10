@@ -1,0 +1,435 @@
+// coLab Pot Canvas: the off-chain side of on-chain/validators/canvas.ak and
+// lib/colab/canvas_rules.ak. One `canvas` script is the minting policy of every
+// Canvas token and the spending validator of every state UTxO; a Canvas is
+// told apart by its Canvas id, a hash of the seed UTxO its Open spent.
+// See spec/canvas.md.
+//
+// Framework-agnostic (no Node built-ins), so the frontend imports it too.
+
+import {
+  type Data,
+  type IFetcher,
+  type PlutusScript,
+  type TxInput,
+  type UTxO,
+  applyParamsToScript,
+  deserializeDatum,
+  guard,
+  hexToString,
+  metadata,
+  mint,
+  output,
+  referenceInput,
+  resolveScriptHash,
+  serializePlutusScript,
+  spend,
+  stringToHex,
+} from "@meshsdk/core";
+import { blake2b } from "blakejs";
+
+import { type Blueprint, bundledBlueprint, findValidator } from "./contract.js";
+import { SETTINGS_TOKEN_NAME } from "@contracts-library/meshjs";
+import type { PaymentAsset, ProtocolSettings } from "./settings.js";
+
+// ------------------------------------------------------------ Asset names
+
+/** Asset-name prefixes, hex: "Cnvs" (Canvas NFT), "Stat" (state token), "Shrs" (Share). */
+export const NFT_PREFIX = stringToHex("Cnvs");
+export const STATE_PREFIX = stringToHex("Stat");
+export const SHARE_PREFIX = stringToHex("Shrs");
+
+/** Lovelace locked in a new state UTxO with the Canvas NFT and state token. */
+export const CANVAS_STATE_LOVELACE = 3_000_000n;
+
+/** Contributor cap used when the Creator leaves it open (ADR 0001). */
+export const OPEN_CAP = 30;
+
+const hexToBytes = (hex: string) => Uint8Array.from(hex.match(/../g) ?? [], (b) => parseInt(b, 16));
+const bytesToHex = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+
+/**
+ * The Canvas id of a seed UTxO: blake2b-224 of the output index as one byte
+ * followed by the transaction id (mirrors canvas_rules.canvas_id). Hex, 56 chars.
+ */
+export function canvasId(seed: Pick<TxInput, "txHash" | "outputIndex">): string {
+  if (!Number.isInteger(seed.outputIndex) || seed.outputIndex < 0 || seed.outputIndex > 255)
+    throw new Error(`A seed UTxO's output index must be 0..255, got ${seed.outputIndex}`);
+  const bytes = new Uint8Array([seed.outputIndex, ...hexToBytes(seed.txHash)]);
+  return bytesToHex(blake2b(bytes, undefined, 28));
+}
+
+export const nftName = (id: string) => NFT_PREFIX + id;
+export const stateName = (id: string) => STATE_PREFIX + id;
+export const shareName = (id: string) => SHARE_PREFIX + id;
+
+// ------------------------------------------------------------ Halving schedule
+
+/** Shares a Canvas with Contributor cap `cap` has in all: 2^cap. */
+export function totalShares(cap: number): bigint {
+  return 1n << BigInt(cap);
+}
+
+/** Shares Claim number `claimIndex` takes (0 = the Creator's first Claim). */
+export function shareAllotment(cap: number, claimIndex: number): bigint {
+  if (!Number.isInteger(claimIndex) || claimIndex < 0 || claimIndex >= cap)
+    throw new Error(`Claim ${claimIndex} is outside the cap of ${cap}`);
+  return 1n << BigInt(cap - 1 - claimIndex);
+}
+
+/**
+ * `part / whole` as a percentage, rounded down, trailing zeros trimmed: two
+ * decimals for ordinary values (50%, 12.5%, 33.33%) and two significant digits
+ * for tiny ones (one Share of 2^30 is 0.000000093%). Exact (bigint arithmetic).
+ */
+export function formatPercent(part: bigint, whole: bigint): string {
+  if (whole <= 0n) throw new Error("whole must be positive");
+  if (part === 0n) return "0%";
+  let decimals = 2;
+  while (decimals < 15 && (part * 100n * 10n ** BigInt(decimals)) / whole < 10n) decimals++;
+  const scale = 10n ** BigInt(decimals);
+  const scaled = (part * 100n * scale) / whole;
+  const int = scaled / scale;
+  const frac = (scaled % scale).toString().padStart(decimals, "0").replace(/0+$/, "");
+  return frac === "" ? `${int}%` : `${int}.${frac}%`;
+}
+
+// ------------------------------------------------------------ Payment assets
+
+/** Display name of a Payment asset: ADA (tADA off mainnet) or its asset name. */
+export function paymentAssetLabel(asset: PaymentAsset, mainnet = false): string {
+  if (asset.policyId === "") return mainnet ? "ADA" : "tADA";
+  try {
+    return hexToString(asset.assetName);
+  } catch {
+    return asset.assetName;
+  }
+}
+
+/** Decimals of a Payment asset: 6 for ADA and for USDCx/USDM. */
+export const PAYMENT_ASSET_DECIMALS = 6;
+
+/** "12.5" → 12_500_000n (6 decimals). Throws on a malformed or negative amount. */
+export function parseAmount(text: string, decimals = PAYMENT_ASSET_DECIMALS): bigint {
+  const m = text.trim().match(/^(\d+)(?:\.(\d*))?$/);
+  if (!m) throw new Error(`Not an amount: "${text}"`);
+  const frac = (m[2] ?? "").padEnd(decimals, "0");
+  if (frac.length > decimals) throw new Error(`At most ${decimals} decimals`);
+  return BigInt(m[1]) * 10n ** BigInt(decimals) + BigInt(frac === "" ? "0" : frac);
+}
+
+/** 12_500_000n → "12.5". */
+export function formatAmount(amount: bigint, decimals = PAYMENT_ASSET_DECIMALS): string {
+  const scale = 10n ** BigInt(decimals);
+  const frac = (amount % scale).toString().padStart(decimals, "0").replace(/0+$/, "");
+  return frac === "" ? `${amount / scale}` : `${amount / scale}.${frac}`;
+}
+
+// ------------------------------------------------------------ Datum
+
+export type OpenCanvasDatum = {
+  state: "open";
+  /** Payment key hash of the Creator. */
+  creator: string;
+  /** IPFS CID of the seed image. */
+  seedImage: string;
+  paymentAsset: PaymentAsset;
+  askingPrice: bigint;
+  cap: number;
+  claimsMade: number;
+  sharesMinted: bigint;
+};
+
+export type SoldCanvasDatum = {
+  state: "sold";
+  paymentAsset: PaymentAsset;
+  fundsLeft: bigint;
+  sharesLeft: bigint;
+};
+
+export type CanvasDatum = OpenCanvasDatum | SoldCanvasDatum;
+
+const paymentAssetToData = (a: PaymentAsset): Data => ({
+  alternative: 0,
+  fields: [a.policyId, a.assetName],
+});
+
+export function canvasDatumToData(d: CanvasDatum): Data {
+  if (d.state === "open")
+    return {
+      alternative: 0,
+      fields: [
+        d.creator,
+        stringToHex(d.seedImage),
+        paymentAssetToData(d.paymentAsset),
+        d.askingPrice,
+        d.cap,
+        d.claimsMade,
+        d.sharesMinted,
+      ],
+    };
+  return {
+    alternative: 1,
+    fields: [paymentAssetToData(d.paymentAsset), d.fundsLeft, d.sharesLeft],
+  };
+}
+
+type Json = { constructor?: number | bigint; fields?: Json[]; int?: number | bigint; bytes?: string };
+
+function field(j: Json | undefined, kind: "int" | "bytes", what: string) {
+  const v = j?.[kind];
+  if (v === undefined) throw new Error(`Expected ${kind} for ${what}`);
+  return v;
+}
+
+function paymentAssetFromJson(j: Json): PaymentAsset {
+  return {
+    policyId: field(j.fields?.[0], "bytes", "policy_id") as string,
+    assetName: field(j.fields?.[1], "bytes", "asset_name") as string,
+  };
+}
+
+/** Decode a state UTxO's inline datum (CBOR hex). */
+export function decodeCanvasDatum(cborHex: string): CanvasDatum {
+  const j = deserializeDatum(cborHex) as Json;
+  const f = j.fields ?? [];
+  const int = (i: number, what: string) => BigInt(field(f[i], "int", what));
+  const bytes = (i: number, what: string) => field(f[i], "bytes", what) as string;
+  if (Number(j.constructor) === 0 && f.length === 7)
+    return {
+      state: "open",
+      creator: bytes(0, "creator"),
+      seedImage: hexToString(bytes(1, "seed_image")),
+      paymentAsset: paymentAssetFromJson(f[2]),
+      askingPrice: int(3, "asking_price"),
+      cap: Number(int(4, "cap")),
+      claimsMade: Number(int(5, "claims_made")),
+      sharesMinted: int(6, "shares_minted"),
+    };
+  if (Number(j.constructor) === 1 && f.length === 3)
+    return {
+      state: "sold",
+      paymentAsset: paymentAssetFromJson(f[0]),
+      fundsLeft: int(1, "funds_left"),
+      sharesLeft: int(2, "shares_left"),
+    };
+  throw new Error("Not a CanvasDatum");
+}
+
+// ------------------------------------------------------------ The script
+
+export const CANVAS_VALIDATOR = "canvas.canvas.mint";
+
+/** The `canvas` script for a Protocol settings instance (its policy id). */
+export function canvasScript(
+  settingsPolicyId: string,
+  blueprint: Blueprint | null = bundledBlueprint,
+): PlutusScript {
+  if (blueprint === null)
+    throw new Error("No blueprint bundled: run the on-chain `just build` first.");
+  const code = applyParamsToScript(
+    findValidator(blueprint, CANVAS_VALIDATOR),
+    [settingsPolicyId, SETTINGS_TOKEN_NAME],
+    "Mesh",
+  );
+  return { code, version: "V3" };
+}
+
+/** Policy id of every Canvas token (the script hash). */
+export const canvasPolicyId = (script: PlutusScript) => resolveScriptHash(script.code, script.version);
+
+/** Address of every Canvas state UTxO: the script, no stake credential. */
+export const canvasAddress = (script: PlutusScript, networkId: 0 | 1) =>
+  serializePlutusScript(script, undefined, networkId).address;
+
+// ------------------------------------------------------------ Open
+
+export type OpenCanvasInput = {
+  /** IPFS CID of the seed image. */
+  seedImage: string;
+  paymentAsset: PaymentAsset;
+  /** In the smallest unit of the Payment asset. */
+  askingPrice: bigint;
+  /** Contributor cap; `null` means open (30). */
+  cap: number | null;
+};
+
+/** Why the Protocol settings would refuse this Canvas; empty when allowed. */
+export function openCanvasErrors(input: OpenCanvasInput, protocol: ProtocolSettings): string[] {
+  const errors: string[] = [];
+  const cap = input.cap ?? OPEN_CAP;
+  const allowed = protocol.allowedPaymentAssets.some(
+    (a) => a.policyId === input.paymentAsset.policyId && a.assetName === input.paymentAsset.assetName,
+  );
+  if (!allowed) errors.push("This Payment asset isn't allowed");
+  if (!Number.isInteger(cap) || cap < 1 || cap > protocol.maxCap)
+    errors.push(`The Contributor cap must be 1 to ${protocol.maxCap}`);
+  if (input.askingPrice <= 0n) errors.push("The Asking price must be above zero");
+  if (input.seedImage.trim() === "") errors.push("Upload a seed image first");
+  return errors;
+}
+
+/** The `Open` datum a new Canvas starts with. */
+export function newCanvasDatum(input: OpenCanvasInput, creator: string): OpenCanvasDatum {
+  const cap = input.cap ?? OPEN_CAP;
+  return {
+    state: "open",
+    creator,
+    seedImage: input.seedImage,
+    paymentAsset: input.paymentAsset,
+    askingPrice: input.askingPrice,
+    cap,
+    claimsMade: 1,
+    sharesMinted: shareAllotment(cap, 0),
+  };
+}
+
+/** Split a string into ≤64-byte chunks (the metadata string limit). */
+function chunks(s: string, size = 64): string | string[] {
+  if (s.length <= size) return s;
+  const out: string[] = [];
+  for (let i = 0; i < s.length; i += size) out.push(s.slice(i, i + size));
+  return out;
+}
+
+const STATE_OUTPUT = "canvas-state";
+const SHARES_OUTPUT = "creator-shares";
+
+/**
+ * The parts of an Open transaction. Unchecked: pair it with
+ * `openCanvasErrors`, or let the validator reject a bad Canvas.
+ * - spends `seedUtxo` (output index 0..255);
+ * - mints the Canvas NFT, the state token and 2^(cap-1) Shares;
+ * - locks the state UTxO (Canvas NFT + state token + datum) at the script;
+ * - sends the Shares to `creatorAddress`;
+ * - reads the Settings UTxO; the Creator signs; CIP-25 metadata for the NFT.
+ */
+export function openCanvasParts(p: {
+  script: PlutusScript;
+  settingsUtxo: UTxO;
+  seedUtxo: UTxO;
+  /** Payment key hash of the Creator, who signs. */
+  creator: string;
+  /** Where the Creator's Shares go. */
+  creatorAddress: string;
+  datum: OpenCanvasDatum;
+  networkId: 0 | 1;
+}) {
+  const policyId = canvasPolicyId(p.script);
+  const id = canvasId(p.seedUtxo.input);
+  const seedRef: Data = { alternative: 0, fields: [p.seedUtxo.input.txHash, p.seedUtxo.input.outputIndex] };
+  return [
+    guard.pubKey({ keyHash: p.creator }),
+    referenceInput({ utxo: p.settingsUtxo }),
+    spend.pubKey({ utxo: p.seedUtxo }),
+    mint.plutus({
+      script: p.script,
+      redeemer: { data: (tx) => ({ alternative: 0, fields: [seedRef, tx.output(STATE_OUTPUT)] }) },
+      assets: {
+        [nftName(id)]: 1n,
+        [stateName(id)]: 1n,
+        [shareName(id)]: p.datum.sharesMinted,
+      },
+    }),
+    output({
+      label: STATE_OUTPUT,
+      address: canvasAddress(p.script, p.networkId),
+      value: {
+        lovelace: CANVAS_STATE_LOVELACE,
+        [policyId + nftName(id)]: 1n,
+        [policyId + stateName(id)]: 1n,
+      },
+      datum: { type: "inline", data: canvasDatumToData(p.datum) },
+    }),
+    output({
+      label: SHARES_OUTPUT,
+      address: p.creatorAddress,
+      value: { [policyId + shareName(id)]: p.datum.sharesMinted },
+    }),
+    metadata({
+      metadataLabel: 721,
+      value: {
+        [policyId]: {
+          [nftName(id)]: {
+            name: `coLab Canvas ${id.slice(0, 8)}`,
+            image: chunks(`ipfs://${p.datum.seedImage}`),
+            mediaType: "image/*",
+            description: "A coLab Pot Canvas. Whoever holds this NFT owns the Canvas.",
+          },
+        },
+        version: 2,
+      },
+    }),
+  ];
+}
+
+/** A UTxO that can seed a Canvas (output index 0..255). */
+export function pickSeed(utxos: UTxO[]): UTxO {
+  const seed = utxos.find((u) => u.input.outputIndex < 256);
+  if (!seed) throw new Error("No UTxO in this wallet can seed a Canvas");
+  return seed;
+}
+
+// ------------------------------------------------------------ Reading Canvases
+
+export type Canvas = {
+  id: string;
+  policyId: string;
+  /** Asset units (policy id + name). */
+  nftUnit: string;
+  stateUnit: string;
+  shareUnit: string;
+  stateUtxo: UTxO;
+  datum: CanvasDatum;
+  /** Whether the state UTxO still holds the Canvas NFT (false after a Sale). */
+  holdsNft: boolean;
+};
+
+/** The Canvas a state UTxO holds, or null if it holds no state token. */
+export function canvasFromUtxo(utxo: UTxO, policyId: string): Canvas | null {
+  const state = utxo.output.amount.find(
+    (a) => a.unit.startsWith(policyId + STATE_PREFIX) && a.quantity === "1",
+  );
+  if (!state || !utxo.output.plutusData) return null;
+  const id = state.unit.slice(policyId.length + STATE_PREFIX.length);
+  let datum: CanvasDatum;
+  try {
+    datum = decodeCanvasDatum(utxo.output.plutusData);
+  } catch {
+    return null;
+  }
+  const nftUnit = policyId + nftName(id);
+  return {
+    id,
+    policyId,
+    nftUnit,
+    stateUnit: state.unit,
+    shareUnit: policyId + shareName(id),
+    stateUtxo: utxo,
+    datum,
+    holdsNft: utxo.output.amount.some((a) => a.unit === nftUnit && a.quantity === "1"),
+  };
+}
+
+/** Every Canvas at the script address. */
+export async function listCanvases(
+  fetcher: IFetcher,
+  script: PlutusScript,
+  networkId: 0 | 1,
+): Promise<Canvas[]> {
+  const policyId = canvasPolicyId(script);
+  const utxos = await fetcher.fetchAddressUTxOs(canvasAddress(script, networkId));
+  return utxos.map((u) => canvasFromUtxo(u, policyId)).filter((c): c is Canvas => c !== null);
+}
+
+/** One Canvas by id. */
+export async function getCanvas(
+  fetcher: IFetcher,
+  script: PlutusScript,
+  networkId: 0 | 1,
+  id: string,
+): Promise<Canvas> {
+  const found = (await listCanvases(fetcher, script, networkId)).filter((c) => c.id === id);
+  if (found.length !== 1) throw new Error(`Expected one Canvas ${id}, found ${found.length}`);
+  return found[0];
+}
+

@@ -8,3 +8,5 @@
 // subpath so they never reach a browser bundle.
 export * from "./contract.js";
 export * from "./settings.js";
+export * from "./canvas.js";
+export * from "./ipfs.js";

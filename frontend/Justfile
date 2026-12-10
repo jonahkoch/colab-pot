@@ -2,11 +2,16 @@
 # Part of colab-pot
 #
 # Reads CARDANO_NETWORK from the shared ../.env (only CARDANO_NETWORK and
-# VITE_* vars reach the browser). Connects a CIP-30 browser wallet; it does not
-# need a chain provider key yet.
+# VITE_* vars reach the browser). Connects a CIP-30 browser wallet and reads the
+# chain through Blockfrost (VITE_BLOCKFROST_PROJECT_ID) or public Koios. The
+# transaction builders come from the off-chain library (colab-pot-off-chain,
+# linked from ../off-chain), which carries the blueprint: _offchain builds it.
 
-_install:
-    @if [ ! -d node_modules ] || [ package.json -nt node_modules ]; then npm install --no-fund --no-audit --loglevel=error; fi
+_offchain:
+    @just -f ../off-chain/Justfile build
+
+_install: _offchain
+    @if [ ! -d node_modules ] || [ package.json -nt node_modules ] || [ ! -e node_modules/colab-pot-off-chain ]; then npm install --no-fund --no-audit --loglevel=error; fi
 
 build: _install
     @npm run --silent build

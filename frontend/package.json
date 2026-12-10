@@ -14,7 +14,8 @@
   "dependencies": {
     "@meshsdk/core": "^2.0.1",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "colab-pot-off-chain": "file:../off-chain"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",
