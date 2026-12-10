@@ -7,3 +7,4 @@
 // environment variables) live behind the "colab-pot-off-chain/node"
 // subpath so they never reach a browser bundle.
 export * from "./contract.js";
+export * from "./settings.js";

@@ -21,5 +21,7 @@ against: if the code and the spec disagree, one of them is wrong.
 
 ## Documents
 
+- [`protocol-settings.md`](protocol-settings.md): the Protocol settings
+  instance (ContractsLibrary Settings) that every Canvas reads.
 - [`giftcard.md`](giftcard.md): the gift-card example protocol shipped with the
   generated project. Replace it with your own protocol's spec.
