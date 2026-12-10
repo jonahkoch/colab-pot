@@ -9,8 +9,8 @@ use cardano/address.{Script}
 use cardano/assets.{AssetName, PolicyId}
 use cardano/transaction.{OutputReference, Transaction}
 use colab/canvas_rules.{
-  Cancel, CancelCanvas, CanvasDatum, CanvasMint, CanvasSpend, Claim,
-  ClaimShares, OpenCanvas, RaisePrice, validate_cancel_mint,
+  Buy, Cancel, CancelCanvas, CanvasDatum, CanvasMint, CanvasSpend, Claim,
+  ClaimShares, OpenCanvas, RaisePrice, validate_buy, validate_cancel_mint,
   validate_cancel_spend, validate_claim, validate_claim_mint, validate_open,
   validate_raise_price,
 }
@@ -38,7 +38,7 @@ validator canvas(
     }
   }
 
-  // Buy and Redeem arrive in tickets 06 and 07, each as its own branch.
+  // Redeem arrives in ticket 07 as its own branch.
   spend(
     datum: Option<CanvasDatum>,
     redeemer: CanvasSpend,
@@ -62,6 +62,13 @@ validator canvas(
       RaisePrice { new_price, state_output } ->
         validate_raise_price(self, own_ref, new_price, state_output)
       Cancel -> validate_cancel_spend(self, own_ref)
+      Buy { vault_output } ->
+        validate_buy(
+          self,
+          own_ref,
+          settings.read(self, settings_policy, settings_token_name),
+          vault_output,
+        )
     }
   }
 

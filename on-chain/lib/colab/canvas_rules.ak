@@ -1,5 +1,5 @@
 //// coLab Pot Canvas: the state datum, the per-Canvas asset names, the
-//// Halving schedule, and the Open, Raise price and Cancel rules. The `canvas` validator
+//// Halving schedule, and the Open, Claim, Raise price, Cancel and Buy rules. The `canvas` validator
 //// (validators/canvas.ak) is a thin wrapper over this module.
 //// See spec/canvas.md.
 ////
@@ -21,7 +21,7 @@ use cardano/assets.{AssetName, Assets, PolicyId}
 use cardano/transaction.{
   InlineDatum, Output, OutputReference, Spend, Transaction,
 }
-use colab/settings.{PaymentAsset, ProtocolSettings}
+use colab/settings.{PaymentAsset, ProtocolSettings, bps_denominator}
 
 /// Asset-name prefix of the Canvas NFT ("Cnvs"): what a Buyer receives.
 pub const nft_prefix = "Cnvs"
@@ -80,6 +80,9 @@ pub type CanvasSpend {
   RaisePrice { new_price: Int, state_output: Int }
   /// Cancel the Canvas; the mint runs `CancelCanvas`.
   Cancel
+  /// Buy the Canvas at its Asking price (a Buyout when the Buyer is the
+  /// Creator). The state UTxO continues as the Vault at output `vault_output`.
+  Buy { vault_output: Int }
 }
 
 /// The datum of a Claim request UTxO at the `claim_request` script (see
@@ -444,5 +447,84 @@ pub fn validate_cancel_mint(
     state.output.address.payment_credential == Script(own_policy),
     list.has(extra_signatories, creator),
     assets.tokens(mint, own_policy) == assets.tokens(expected_burn, own_policy),
+  }
+}
+
+// ----------------------------------------------------------------- Buy
+
+/// The protocol fee on a Sale at `asking_price`: `fee_bps` basis points of
+/// it, rounded down.
+pub fn sale_fee(asking_price: Int, fee_bps: Int) -> Int {
+  asking_price * fee_bps / bps_denominator
+}
+
+/// How much of `asset` a value holds (lovelace for ADA).
+pub fn amount_of(value: Assets, asset: PaymentAsset) -> Int {
+  assets.quantity_of(value, asset.policy_id, asset.asset_name)
+}
+
+/// The Buy rule (also the Buyout: the Creator buying is no special case).
+/// The state UTxO `own_ref` must hold an `Open` datum, and the transaction
+/// must:
+/// - continue it as the Vault at output `vault_output`: the same address, no
+///   reference script, holding exactly the state token plus the Payment
+///   asset it held grown by `asking_price - fee` (for ADA: exactly its
+///   lovelace plus that), at least its lovelace, and the datum
+///   `Sold { payment_asset, funds_left: asking_price - fee, shares_left:
+///   shares_minted }`. So the Canvas NFT leaves the script and Claims close;
+/// - when the fee is above zero, pay at least the fee in the Payment asset to
+///   the Protocol settings' `fee_address`, in an output whose inline datum is
+///   the Canvas id (so one fee output can't serve two Sales);
+/// - mint or burn nothing under this script's policy.
+/// Anyone may buy; no signature is needed. Where the Canvas NFT goes is up to
+/// the Buyer, who builds the transaction.
+pub fn validate_buy(
+  self: Transaction,
+  own_ref: OutputReference,
+  protocol: ProtocolSettings,
+  vault_output: Int,
+) -> Bool {
+  let input = own_input(self, own_ref)
+  expect Open { payment_asset, asking_price, shares_minted, .. } = open_datum(
+    input,
+  )
+  expect Script(own_policy) = input.address.payment_credential
+  let id = state_canvas_id(input.value, own_policy)
+  let fee = sale_fee(asking_price, protocol.fee_bps)
+  let funds = asking_price - fee
+  expect Some(vault) = list.at(self.outputs, vault_output)
+  let is_ada = payment_asset.policy_id == assets.ada_policy_id
+  let expected_tokens = if is_ada {
+    assets.from_asset(own_policy, state_name(id), 1)
+  } else {
+    assets.from_asset(own_policy, state_name(id), 1)
+      |> assets.add(
+          payment_asset.policy_id,
+          payment_asset.asset_name,
+          amount_of(input.value, payment_asset) + funds,
+        )
+  }
+  let id_datum: Data = id
+  and {
+    vault.address == input.address,
+    vault.reference_script == None,
+    assets.without_lovelace(vault.value) == expected_tokens,
+    if is_ada {
+      assets.lovelace_of(vault.value) == assets.lovelace_of(input.value) + funds
+    } else {
+      assets.lovelace_of(vault.value) >= assets.lovelace_of(input.value)
+    },
+    vault.datum == InlineDatum(
+      Sold { payment_asset, funds_left: funds, shares_left: shares_minted },
+    ),
+    fee == 0 || list.any(
+      self.outputs,
+      fn(output) {
+        output.address == protocol.fee_address && output.datum == InlineDatum(
+          id_datum,
+        ) && amount_of(output.value, payment_asset) >= fee
+      },
+    ),
+    dict.is_empty(assets.tokens(self.mint, own_policy)),
   }
 }

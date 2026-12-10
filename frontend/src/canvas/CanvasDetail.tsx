@@ -5,7 +5,9 @@ import {
   type ClaimRequestEntry,
   claimErrors,
   claimParts,
+  formatAmount,
   getClaimHistory,
+  paymentAssetLabel,
   listClaimRequests,
   pinFile,
   remixTree,
@@ -17,6 +19,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { shortAddress } from '../wallet/network'
 import { type Chain, imageUrl, pinningEndpoint } from './chain'
 import type { Protocol } from './OpenCanvas'
+import { BuyPanel } from './BuyPanel'
 import { RemixTree } from './RemixTree'
 import { ShareBar } from './ShareBar'
 import { canvasCard, claimPreview } from './view'
@@ -38,9 +41,9 @@ type Status =
   | { kind: 'done'; message: string }
   | { kind: 'error'; message: string }
 
-type Tab = 'request' | 'approvals'
+type Tab = 'request' | 'approvals' | 'buy'
 
-/** Canvas detail: image, Share bar, remix tree, and the bottom drawer (Request Claim, approvals). */
+/** Canvas detail: image, Share bar, remix tree, and the bottom drawer (Request Claim, approvals, Buy). */
 export function CanvasDetail({ chain, protocol, canvas, wallet, walletAddress, onConnect, onChanged }: Props) {
   const mainnet = chain.network === 'mainnet'
   const [requests, setRequests] = useState<ClaimRequestEntry[]>([])
@@ -67,7 +70,16 @@ export function CanvasDetail({ chain, protocol, canvas, wallet, walletAddress, o
     () => remixTree(d.state === 'open' ? d.seedImage : '', history, requests.map((r) => r.datum)),
     [d, history, requests],
   )
-  if (d.state !== 'open') return <section className="empty"><h1>Canvas</h1><p>This Canvas is sold.</p></section>
+  if (d.state !== 'open')
+    return (
+      <section className="empty">
+        <h1>Canvas {canvas.id.slice(0, 8)}</h1>
+        <p>This Canvas is sold. Claims are closed.</p>
+        <p className="muted">
+          Vault: {formatAmount(d.fundsLeft)} {paymentAssetLabel(d.paymentAsset, mainnet)} for {d.sharesLeft.toLocaleString('en-US')} Shares
+        </p>
+      </section>
+    )
 
   const card = canvasCard(d, mainnet)
   const keyHash = walletAddress ? deserializeAddress(walletAddress).pubKeyHash : null
@@ -109,6 +121,9 @@ export function CanvasDetail({ chain, protocol, canvas, wallet, walletAddress, o
       <aside className="drawer-bottom" aria-label="Canvas actions">
         <div className="drawer-tabs" role="tablist">
           <button role="tab" aria-selected={tab === 'request'} className="tab" onClick={() => setTab('request')}>Request Claim</button>
+          <button role="tab" aria-selected={tab === 'buy'} className="tab" onClick={() => setTab('buy')}>
+            {isCreator ? 'Buyout' : 'Buy'}
+          </button>
           {isCreator && (
             <button role="tab" aria-selected={tab === 'approvals'} className="tab" onClick={() => setTab('approvals')}>
               Approvals{requests.length > 0 ? ` (${requests.length})` : ''}
@@ -116,7 +131,19 @@ export function CanvasDetail({ chain, protocol, canvas, wallet, walletAddress, o
           )}
         </div>
 
-        {tab === 'request' || !isCreator ? (
+        {tab === 'buy' ? (
+          <BuyPanel
+            canvas={canvas}
+            protocol={protocol}
+            mainnet={mainnet}
+            busy={busy}
+            wallet={wallet}
+            walletAddress={walletAddress}
+            isCreator={isCreator}
+            onConnect={onConnect}
+            onBuy={(parts, done) => run('Building the Buy…', async () => parts, done)}
+          />
+        ) : tab === 'request' || !isCreator ? (
           <RequestClaim
             canvas={canvas}
             protocol={protocol}

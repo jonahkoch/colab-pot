@@ -254,6 +254,7 @@ main { padding: var(--space-6) var(--space-5); max-width: 1100px; margin: 0 auto
 .drawer-tabs { display: flex; gap: var(--space-2); }
 .tab { font: 700 var(--text-md) var(--font-display); background: none; border: none; padding: var(--space-2) var(--space-3); cursor: pointer; color: var(--color-ink-muted); }
 .tab[aria-selected='true'] { color: var(--color-ink); text-decoration: underline 3px var(--color-primary); text-underline-offset: 6px; }
+.buy-panel { display: grid; gap: var(--space-3); max-width: 32rem; }
 .request-claim { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-5); align-items: start; }
 @media (max-width: 900px) { .request-claim { grid-template-columns: 1fr; } }
 .request-side { display: grid; gap: var(--space-3); }

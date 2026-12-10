@@ -3,8 +3,9 @@
 A **Canvas** is the shared project people contribute to and that is sold as one
 thing. Its ownership is split into **Shares** on a Halving schedule (ADR 0001).
 This document covers the `canvas` script, the **Open** action (ticket 03), and
-Claim requests and the **Claim** action (ticket 04), and **Raise price** and
-**Cancel** (ticket 05). Buy and Redeem are added by tickets 06 and 07.
+Claim requests and the **Claim** action (ticket 04), **Raise price** and
+**Cancel** (ticket 05), and **Buy** / Buyout (ticket 06). Redeem is added by
+ticket 07.
 
 ## Actors
 
@@ -12,6 +13,7 @@ Claim requests and the **Claim** action (ticket 04), and **Raise price** and
 |---------|--------------------------|------------------------------------------|
 | Creator | payment key (`creator`)  | Opens a Canvas and takes the first Claim; approves Claims (its own too) |
 | Contributor | payment-key address (`claimant`) | Requests a Claim for a Contribution; withdraws its own request |
+| Buyer   | none (anyone; the Creator too, as a Buyout) | Buys an Open Canvas at its Asking price |
 
 ## Assets
 
@@ -57,12 +59,13 @@ can share one reference script.
 - **Datum** (inline):
   - `Open { creator, seed_image, payment_asset, asking_price, cap, claims_made, shares_minted }`
     where `seed_image` is the seed image's IPFS CID (UTF-8 bytes).
-  - `Sold { payment_asset, funds_left, shares_left }` (the Vault, ticket 06).
+  - `Sold { payment_asset, funds_left, shares_left }`: the Vault, after a Sale.
 - **Mint redeemer**: `OpenCanvas { seed: OutputReference, state_output: Int }` (0)
   | `ClaimShares` (1) | `CancelCanvas { canvas_id }` (2).
 - **Spend redeemer**: `Claim` (0) | `RaisePrice { new_price, state_output }` (1)
-  | `Cancel` (2). `Claim` must stay index 0: the ClaimShares mint recognises a
-  Claim spend by its encoding. Tickets 06 and 07 append Buy and Redeem.
+  | `Cancel` (2) | `Buy { vault_output }` (3). `Claim` must stay index 0: the
+  ClaimShares mint recognises a Claim spend by its encoding. Ticket 07 appends
+  Redeem.
 - Ticket 04 changed the script (a new parameter and the spend rules), so
   Canvases opened under ticket 03's script stay locked: devnet / test only.
 
@@ -203,6 +206,38 @@ the mint runs `CancelCanvas`, burning the Canvas NFT, the state token and all
 cancelled for free only when no one else still holds Shares. Off-chain:
 `cancelParts`.
 
+## Transaction: Buy (and Buyout)
+
+| Inputs | Reference inputs | Mint | Outputs | Signers |
+|--------|------------------|------|---------|---------|
+| state UTxO (`Buy`), Buyer's funds and fees | Settings UTxO | — | Vault (state token, the state UTxO's lovelace, `asking_price − fee` of the Payment asset, `Sold` datum); fee → `fee_address` (inline datum = Canvas id); Canvas NFT → Buyer; change | none |
+
+Rule (`validate_buy`): the Canvas is `Open`; with
+`fee = asking_price × fee_bps ÷ 10,000` (rounded down, `fee_bps` from the
+Protocol settings read at the Sale), the transaction must
+
+1. continue the state UTxO as the Vault at `outputs[vault_output]`: the same
+   address, no reference script, holding exactly the state token plus the
+   Payment asset it held grown by `asking_price − fee` (for tADA: exactly its
+   lovelace plus that; otherwise at least its lovelace), and the inline datum
+   `Sold { payment_asset, funds_left: asking_price − fee, shares_left: shares_minted }`.
+   So the Canvas NFT must leave the script, and Claims close (the Claim rule
+   refuses a `Sold` datum);
+2. when `fee > 0`, pay at least `fee` of the Payment asset to `fee_address` in
+   an output whose inline datum is the Canvas id, so one fee output can't
+   serve two Sales in one transaction;
+3. mint or burn nothing under the Canvas policy (the NFT is not burned).
+
+Anyone may buy and no signature is needed: where the Canvas NFT goes is up to
+the Buyer, who builds and pays for the transaction. A **Buyout** is the same
+action with the Creator as Buyer; the Creator's own Shares redeem like anyone
+else's. The Vault's `funds_left` is the price minus the fee, which differs
+from SPEC.md's `funds_left = asking_price`: ticket 06 moved the 1% fee out of
+the Asking price. With tADA, a fee below the minimum UTxO is rounded up by the
+off-chain builder (`FEE_OUTPUT_MIN_LOVELACE`, 2 tADA), paid by the Buyer.
+
+Off-chain: `buyParts`, `buyErrors`, `saleFee`, `saleSplit` (`off-chain/src/canvas.ts`).
+
 ## Invariants
 
 - **One Canvas per seed.** Tokens of a Canvas id can only be minted in the
@@ -218,6 +253,11 @@ cancelled for free only when no one else still holds Shares. Off-chain:
 - **Only the Creator approves Claims**, and only for a request of that Canvas.
 - **A deposit goes back only to its claimant**: on approval (Consume) or by
   the claimant's own withdrawal.
+- **One Sale.** Buy needs an `Open` datum and leaves `Sold`, so a Canvas is
+  sold at most once, Claims stop at the Sale, and `shares_left` is fixed at the
+  `shares_minted` of that moment.
+- **The Vault holds what Share holders are owed**: exactly `funds_left` of the
+  Payment asset (plus the state UTxO's own lovelace when it isn't tADA).
 
 ## Tests
 
@@ -238,4 +278,15 @@ cancelled for free only when no one else still holds Shares. Off-chain:
   (Shares and deposit to the claimant), the Creator Claims again, withdraw,
   the last Claim; rejected: no Creator signature, wrong allotment, past the
   cap, a withdrawal by someone else. Claim after Sale is covered by the Aiken
-  tests until ticket 06 adds Buy.
+  tests.
+- Aiken: `on-chain/lib/colab/buy.test.ak`: the fee arithmetic (1%, rounding
+  down, never above the price), Buy and Buyout in tADA and in a stablecoin, at
+  any price; rejected: paying less, recording less, no / short / misdirected /
+  wrongly tagged fee, the wrong Payment asset, the NFT kept in the Vault or
+  burned, the datum left `Open` or with wrong `shares_left`, the Vault moved,
+  minting Shares, buying a `Sold` Canvas, two Sales sharing one Vault or one
+  fee output.
+- Devnet e2e: `off-chain/src/buy.integration.test.ts`: a Contributor's Claim,
+  then a Buyer buys (Vault, fee output and NFT checked); rejected: paying less,
+  skipping the fee, keeping the NFT in the Vault, buying a Sold Canvas; the
+  Creator buys out a Canvas whose Shares are partly held by someone else.
