@@ -388,6 +388,97 @@ export function pickSeed(utxos: UTxO[]): UTxO {
   return seed;
 }
 
+// ------------------------------------------------------------ Raise price
+
+/** Why the validator would refuse to raise `canvas` to `newPrice`; empty when allowed. */
+export function raisePriceErrors(canvas: Canvas, newPrice: bigint): string[] {
+  if (canvas.datum.state !== "open") return ["The Asking price can only change before a Sale"];
+  if (newPrice < canvas.datum.askingPrice) return ["The Asking price can only go up"];
+  return [];
+}
+
+/** A UTxO's value as an output value: lovelace plus every token. */
+function valueOf(utxo: UTxO): Record<string, bigint> {
+  const value: Record<string, bigint> = {};
+  for (const { unit, quantity } of utxo.output.amount) value[unit] = BigInt(quantity);
+  return value;
+}
+
+/**
+ * The parts of a Raise price transaction. Unchecked: pair it with
+ * `raisePriceErrors`, or let the validator reject a lower price.
+ * - spends the state UTxO with `RaisePrice { new_price, state_output }`;
+ * - continues it at the script with the same value and the same `Open`
+ *   datum except `asking_price = newPrice`;
+ * - the Creator signs.
+ */
+export function raisePriceParts(p: { script: PlutusScript; canvas: Canvas; newPrice: bigint }) {
+  const { datum, stateUtxo } = p.canvas;
+  if (datum.state !== "open") throw new Error("Only an Open Canvas has an Asking price to raise");
+  return [
+    guard.pubKey({ keyHash: datum.creator }),
+    spend.plutus({
+      utxo: stateUtxo,
+      script: p.script,
+      redeemer: { data: (tx) => ({ alternative: 1 /* CanvasSpend.RaisePrice */, fields: [p.newPrice, tx.output(STATE_OUTPUT)] }) },
+    }),
+    output({
+      label: STATE_OUTPUT,
+      address: stateUtxo.output.address,
+      value: valueOf(stateUtxo),
+      datum: { type: "inline", data: canvasDatumToData({ ...datum, askingPrice: p.newPrice }) },
+    }),
+  ];
+}
+
+// ------------------------------------------------------------ Cancel
+
+/** Shares of `shareUnit` held in `utxos`. */
+export function sharesIn(utxos: UTxO[], shareUnit: string): bigint {
+  return utxos
+    .flatMap((u) => u.output.amount)
+    .filter((a) => a.unit === shareUnit)
+    .reduce((sum, a) => sum + BigInt(a.quantity), 0n);
+}
+
+/**
+ * Why the validator would refuse to cancel `canvas` when the Creator holds
+ * `sharesHeld` of its Shares; empty when allowed.
+ */
+export function cancelErrors(canvas: Canvas, sharesHeld: bigint): string[] {
+  if (canvas.datum.state !== "open") return ["A Canvas can only be cancelled before a Sale"];
+  const out = canvas.datum.sharesMinted - sharesHeld;
+  if (out > 0n)
+    return [`${out} Share${out === 1n ? " is" : "s are"} still with other holders: every Share must come back first`];
+  return [];
+}
+
+/**
+ * The parts of a Cancel transaction. Unchecked: pair it with `cancelErrors`.
+ * - spends the state UTxO with `Cancel` and the Creator's `shareUtxos`;
+ * - burns, with `CancelCanvas { canvas_id }`, the Canvas NFT, the state token
+ *   and all `shares_minted` Shares;
+ * - the Creator signs; the state UTxO's ADA goes back to the Creator as change.
+ */
+export function cancelParts(p: { script: PlutusScript; canvas: Canvas; shareUtxos: UTxO[] }) {
+  const { datum, stateUtxo, id } = p.canvas;
+  if (datum.state !== "open") throw new Error("Only an Open Canvas can be cancelled");
+  return [
+    guard.pubKey({ keyHash: datum.creator }),
+    spend.plutus({ utxo: stateUtxo, script: p.script, redeemer: { data: { alternative: 2 /* CanvasSpend.Cancel */, fields: [] } } }),
+    ...p.shareUtxos.map((utxo) => spend.pubKey({ utxo })),
+    mint.plutus({
+      script: p.script,
+      redeemer: { data: { alternative: 2 /* CanvasMint.CancelCanvas */, fields: [id] } },
+      assets: {
+        [nftName(id)]: -1n,
+        [stateName(id)]: -1n,
+        [shareName(id)]: -datum.sharesMinted,
+      },
+    }),
+  ];
+}
+
 // ------------------------------------------------------------ Reading Canvases
 
 export type Canvas = {

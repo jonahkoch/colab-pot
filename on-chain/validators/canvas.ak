@@ -9,8 +9,10 @@ use cardano/address.{Script}
 use cardano/assets.{AssetName, PolicyId}
 use cardano/transaction.{OutputReference, Transaction}
 use colab/canvas_rules.{
-  CanvasDatum, CanvasMint, CanvasSpend, Claim, ClaimShares, OpenCanvas,
-  validate_claim, validate_claim_mint, validate_open,
+  Cancel, CancelCanvas, CanvasDatum, CanvasMint, CanvasSpend, Claim,
+  ClaimShares, OpenCanvas, RaisePrice, validate_cancel_mint,
+  validate_cancel_spend, validate_claim, validate_claim_mint, validate_open,
+  validate_raise_price,
 }
 use colab/settings
 
@@ -20,7 +22,7 @@ validator canvas(
   claim_request_hash: ByteArray,
 ) {
   mint(redeemer: CanvasMint, own_policy: PolicyId, self: Transaction) {
-    // Cancel and Redeem add redeemers in tickets 05 and 07.
+    // Redeem adds a redeemer in ticket 07.
     when redeemer is {
       OpenCanvas { seed, state_output } ->
         validate_open(
@@ -31,22 +33,23 @@ validator canvas(
           state_output,
         )
       ClaimShares -> validate_claim_mint(self, own_policy)
+      CancelCanvas { canvas_id } ->
+        validate_cancel_mint(self, own_policy, canvas_id)
     }
   }
 
-  // Raise price, Cancel, Buy and Redeem arrive in tickets 05 to 07, each as
-  // its own branch of this match.
+  // Buy and Redeem arrive in tickets 06 and 07, each as its own branch.
   spend(
     datum: Option<CanvasDatum>,
     redeemer: CanvasSpend,
     own_ref: OutputReference,
     self: Transaction,
   ) {
-    expect Some(datum) = datum
-    expect Some(own_input) = transaction.find_input(self.inputs, own_ref)
-    expect Script(own_policy) = own_input.output.address.payment_credential
     when redeemer is {
-      Claim ->
+      Claim -> {
+        expect Some(datum) = datum
+        expect Some(own_input) = transaction.find_input(self.inputs, own_ref)
+        expect Script(own_policy) = own_input.output.address.payment_credential
         validate_claim(
           self,
           own_policy,
@@ -55,6 +58,10 @@ validator canvas(
           datum,
           own_ref,
         )
+      }
+      RaisePrice { new_price, state_output } ->
+        validate_raise_price(self, own_ref, new_price, state_output)
+      Cancel -> validate_cancel_spend(self, own_ref)
     }
   }
 

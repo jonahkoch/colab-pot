@@ -1,5 +1,5 @@
 //// coLab Pot Canvas: the state datum, the per-Canvas asset names, the
-//// Halving schedule, and the Open rule. The `canvas` validator
+//// Halving schedule, and the Open, Raise price and Cancel rules. The `canvas` validator
 //// (validators/canvas.ak) is a thin wrapper over this module.
 //// See spec/canvas.md.
 ////
@@ -18,7 +18,9 @@ use aiken/math
 use aiken/primitive/bytearray
 use cardano/address.{Address, Script}
 use cardano/assets.{AssetName, Assets, PolicyId}
-use cardano/transaction.{InlineDatum, OutputReference, Spend, Transaction}
+use cardano/transaction.{
+  InlineDatum, Output, OutputReference, Spend, Transaction,
+}
 use colab/settings.{PaymentAsset, ProtocolSettings}
 
 /// Asset-name prefix of the Canvas NFT ("Cnvs"): what a Buyer receives.
@@ -58,6 +60,9 @@ pub type CanvasMint {
   /// Mint a Claim's Shares. The spend of the Canvas's state UTxO with
   /// `Claim` checks the amount; this only checks that such a spend happens.
   ClaimShares
+  /// Cancel a Canvas: burn its Canvas NFT, state token and every Share it
+  /// minted. The state UTxO is spent with the `Cancel` spend redeemer.
+  CancelCanvas { canvas_id: ByteArray }
 }
 
 /// Redeemer of the `canvas` spending validator: the actions on an Open
@@ -70,6 +75,11 @@ pub type CanvasMint {
 pub type CanvasSpend {
   /// Approve a Claim request: mint the next Halving allotment to its claimant.
   Claim
+  /// Raise the Asking price to `new_price`; the state UTxO continues at
+  /// output `state_output`.
+  RaisePrice { new_price: Int, state_output: Int }
+  /// Cancel the Canvas; the mint runs `CancelCanvas`.
+  Cancel
 }
 
 /// The datum of a Claim request UTxO at the `claim_request` script (see
@@ -310,5 +320,129 @@ pub fn validate_claim(
           next.datum == InlineDatum(next_datum),
         }
       }
+  }
+}
+
+/// The input being spent. Fails if it is not in the transaction.
+fn own_input(self: Transaction, own_ref: OutputReference) -> Output {
+  expect Some(input) = transaction.find_input(self.inputs, own_ref)
+  input.output
+}
+
+/// The `Open` datum of a state UTxO, with its whole record. Fails otherwise.
+fn open_datum(output: Output) -> CanvasDatum {
+  expect InlineDatum(raw) = output.datum
+  expect datum: CanvasDatum = raw
+  expect Open { .. } = datum
+  datum
+}
+
+/// The Raise price rule. The state UTxO `own_ref` must hold an `Open` datum,
+/// and the transaction must:
+/// - be signed by its Creator;
+/// - continue it at output `state_output`: the same address, no reference
+///   script, the same tokens, at least the same ADA, and the same `Open`
+///   datum except `asking_price = new_price`, where `new_price` is at least
+///   the old Asking price (the price never goes down);
+/// - mint or burn nothing under this script's policy.
+/// The continuing output holds this Canvas's state token, which no other
+/// state UTxO has, so two Raise prices can't share one output.
+pub fn validate_raise_price(
+  self: Transaction,
+  own_ref: OutputReference,
+  new_price: Int,
+  state_output: Int,
+) -> Bool {
+  let input = own_input(self, own_ref)
+  let datum = open_datum(input)
+  expect  
+      Open {
+        creator,
+        seed_image,
+        payment_asset,
+        asking_price,
+        cap,
+        claims_made,
+        shares_minted,
+      }
+    = datum
+  expect Script(own_policy) = input.address.payment_credential
+  expect Some(output) = list.at(self.outputs, state_output)
+  expect InlineDatum(raw) = output.datum
+  expect new_datum: CanvasDatum = raw
+  and {
+    new_price >= asking_price,
+    list.has(self.extra_signatories, creator),
+    output.address == input.address,
+    output.reference_script == None,
+    assets.without_lovelace(output.value) == assets.without_lovelace(
+      input.value,
+    ),
+    assets.lovelace_of(output.value) >= assets.lovelace_of(input.value),
+    new_datum == Open {
+      creator,
+      seed_image,
+      payment_asset,
+      asking_price: new_price,
+      cap,
+      claims_made,
+      shares_minted,
+    },
+    dict.is_empty(assets.tokens(self.mint, own_policy)),
+  }
+}
+
+/// The spend half of Cancel. The state UTxO `own_ref` must hold an `Open`
+/// datum, the Creator must sign, and the transaction must burn its state
+/// token, which makes the `canvas` policy run (`validate_cancel_mint` checks
+/// the full burn).
+pub fn validate_cancel_spend(
+  self: Transaction,
+  own_ref: OutputReference,
+) -> Bool {
+  let input = own_input(self, own_ref)
+  expect Open { creator, .. } = open_datum(input)
+  expect Script(own_policy) = input.address.payment_credential
+  let own_tokens = assets.tokens(input.value, own_policy)
+  let mint_tokens = assets.tokens(self.mint, own_policy)
+  and {
+    list.has(self.extra_signatories, creator),
+    !dict.is_empty(own_tokens),
+    // Every token of ours the state UTxO holds (the Canvas NFT and the state
+    // token) is burned.
+    dict.foldl(
+      own_tokens,
+      True,
+      fn(name, qty, ok) { ok && dict.get(mint_tokens, name) == Some(-qty) },
+    ),
+  }
+}
+
+/// The mint half of Cancel. The transaction must spend the state UTxO of
+/// Canvas `id` (this script's address, holding its state token) with an `Open`
+/// datum, be signed by its Creator, and burn under this policy exactly its
+/// Canvas NFT, its state token and all `shares_minted` Shares, so every Share
+/// holder must have handed theirs back. Nothing else is minted or burned under
+/// this policy. Where the ADA goes is up to the Creator, who signs.
+pub fn validate_cancel_mint(
+  self: Transaction,
+  own_policy: PolicyId,
+  id: ByteArray,
+) -> Bool {
+  let Transaction { inputs, mint, extra_signatories, .. } = self
+  expect Some(state) = list.find(
+    inputs,
+    fn(input) {
+      assets.quantity_of(input.output.value, own_policy, state_name(id)) == 1
+    },
+  )
+  expect Open { creator, shares_minted, .. } = open_datum(state.output)
+  let expected_burn = assets.from_asset(own_policy, nft_name(id), -1)
+    |> assets.add(own_policy, state_name(id), -1)
+    |> assets.add(own_policy, share_name(id), -shares_minted)
+  and {
+    state.output.address.payment_credential == Script(own_policy),
+    list.has(extra_signatories, creator),
+    assets.tokens(mint, own_policy) == assets.tokens(expected_burn, own_policy),
   }
 }

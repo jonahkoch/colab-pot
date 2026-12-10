@@ -3,8 +3,8 @@
 A **Canvas** is the shared project people contribute to and that is sold as one
 thing. Its ownership is split into **Shares** on a Halving schedule (ADR 0001).
 This document covers the `canvas` script, the **Open** action (ticket 03), and
-Claim requests and the **Claim** action (ticket 04). Raise price, Cancel, Buy
-and Redeem are added by tickets 05 to 07 and extend this document.
+Claim requests and the **Claim** action (ticket 04), and **Raise price** and
+**Cancel** (ticket 05). Buy and Redeem are added by tickets 06 and 07.
 
 ## Actors
 
@@ -58,10 +58,11 @@ can share one reference script.
   - `Open { creator, seed_image, payment_asset, asking_price, cap, claims_made, shares_minted }`
     where `seed_image` is the seed image's IPFS CID (UTF-8 bytes).
   - `Sold { payment_asset, funds_left, shares_left }` (the Vault, ticket 06).
-- **Mint redeemer**: `OpenCanvas { seed: OutputReference, state_output: Int }`
-  | `ClaimShares`.
-- **Spend redeemer**: `CanvasSpend = Claim` (tickets 05 to 07 add Raise price,
-  Cancel, Buy and Redeem as further constructors, each its own branch).
+- **Mint redeemer**: `OpenCanvas { seed: OutputReference, state_output: Int }` (0)
+  | `ClaimShares` (1) | `CancelCanvas { canvas_id }` (2).
+- **Spend redeemer**: `Claim` (0) | `RaisePrice { new_price, state_output }` (1)
+  | `Cancel` (2). `Claim` must stay index 0: the ClaimShares mint recognises a
+  Claim spend by its encoding. Tickets 06 and 07 append Buy and Redeem.
 - Ticket 04 changed the script (a new parameter and the spend rules), so
   Canvases opened under ticket 03's script stay locked: devnet / test only.
 
@@ -185,6 +186,22 @@ only from the Creator's own Claim.
 
 Off-chain: `claimParts`, `claimErrors`, `listClaimRequests`, `getClaimHistory`,
 `remixTree`.
+
+## Transaction: Raise price
+
+The Creator signs; the Canvas is Open; the state UTxO continues at
+`state_output` with the same address, tokens and at least the same ADA, and the
+same `Open` datum except `asking_price = new_price`, where
+`new_price >= asking_price` (the price never goes down). Nothing is minted or
+burned under the Canvas policy. Off-chain: `raisePriceParts`.
+
+## Transaction: Cancel
+
+Only while Open. The Creator signs; the state UTxO is spent with `Cancel` and
+the mint runs `CancelCanvas`, burning the Canvas NFT, the state token and all
+`shares_minted` Shares. Every Share must be returned first, so a Canvas can be
+cancelled for free only when no one else still holds Shares. Off-chain:
+`cancelParts`.
 
 ## Invariants
 

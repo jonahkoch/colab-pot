@@ -1,6 +1,8 @@
+import type { BrowserWallet, PlutusScript } from '@meshsdk/core'
 import type { Canvas } from 'colab-pot-off-chain'
 import { shortAddress } from '../wallet/network'
-import { imageUrl } from './chain'
+import { type Chain, imageUrl } from './chain'
+import { CreatorControls } from './CreatorControls'
 import { ShareBar } from './ShareBar'
 import { canvasCard } from './view'
 
@@ -10,10 +12,16 @@ type Props = {
   mainnet: boolean
   onOpen: () => void
   onSelect: (id: string) => void
+  /** For the Creator controls: the chain, the canvas script, and the
+   * connected wallet with its payment key hash (null when disconnected). */
+  chain: Chain
+  script: PlutusScript | null
+  wallet: { wallet: BrowserWallet; keyHash: string } | null
+  onChanged: () => void
 }
 
 /** The Canvas list: one card per Canvas, image first. */
-export function CanvasList({ canvases, error, mainnet, onOpen, onSelect }: Props) {
+export function CanvasList({ canvases, error, mainnet, onOpen, onSelect, chain, script, wallet, onChanged }: Props) {
   if (error) return <section className="empty"><h1>Canvases</h1><p className="error" role="alert">{error}</p></section>
   if (canvases === null) return <section className="empty"><h1>Canvases</h1><p>Loading Canvases…</p></section>
   const open = canvases.filter((c) => c.datum.state === 'open')
@@ -46,6 +54,12 @@ export function CanvasList({ canvases, error, mainnet, onOpen, onSelect }: Props
                 </p>
               </div>
               </button>
+              {/* Outside the card link: its forms and buttons must not navigate. */}
+              {wallet && script && wallet.keyHash === c.datum.creator && (
+                <div className="canvas-body">
+                  <CreatorControls canvas={c} chain={chain} script={script} wallet={wallet.wallet} onChanged={onChanged} />
+                </div>
+              )}
             </li>
           )
         })}
