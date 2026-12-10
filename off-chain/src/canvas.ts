@@ -218,17 +218,36 @@ export function decodeCanvasDatum(cborHex: string): CanvasDatum {
 // ------------------------------------------------------------ The script
 
 export const CANVAS_VALIDATOR = "canvas.canvas.mint";
+export const CLAIM_REQUEST_VALIDATOR = "claim_request.claim_request.spend";
 
-/** The `canvas` script for a Protocol settings instance (its policy id). */
+function needBlueprint(blueprint: Blueprint | null): Blueprint {
+  if (blueprint === null)
+    throw new Error("No blueprint bundled: run the on-chain `just build` first.");
+  return blueprint;
+}
+
+/**
+ * The `claim_request` script: not parameterized, so one address holds every
+ * Canvas's Claim requests.
+ */
+export function claimRequestScript(blueprint: Blueprint | null = bundledBlueprint): PlutusScript {
+  const code = applyParamsToScript(findValidator(needBlueprint(blueprint), CLAIM_REQUEST_VALIDATOR), [], "Mesh");
+  return { code, version: "V3" };
+}
+
+/**
+ * The `canvas` script for a Protocol settings instance (its policy id). Its
+ * third parameter is the `claim_request` script's hash, from the same blueprint.
+ */
 export function canvasScript(
   settingsPolicyId: string,
   blueprint: Blueprint | null = bundledBlueprint,
 ): PlutusScript {
-  if (blueprint === null)
-    throw new Error("No blueprint bundled: run the on-chain `just build` first.");
+  const bp = needBlueprint(blueprint);
+  const requestHash = resolveScriptHash(claimRequestScript(bp).code, "V3");
   const code = applyParamsToScript(
-    findValidator(blueprint, CANVAS_VALIDATOR),
-    [settingsPolicyId, SETTINGS_TOKEN_NAME],
+    findValidator(bp, CANVAS_VALIDATOR),
+    [settingsPolicyId, SETTINGS_TOKEN_NAME, requestHash],
     "Mesh",
   );
   return { code, version: "V3" };
@@ -284,7 +303,7 @@ export function newCanvasDatum(input: OpenCanvasInput, creator: string): OpenCan
 }
 
 /** Split a string into ≤64-byte chunks (the metadata string limit). */
-function chunks(s: string, size = 64): string | string[] {
+export function chunks(s: string, size = 64): string | string[] {
   if (s.length <= size) return s;
   const out: string[] = [];
   for (let i = 0; i < s.length; i += size) out.push(s.slice(i, i + size));

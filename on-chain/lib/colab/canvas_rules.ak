@@ -10,13 +10,15 @@
 //// three of its asset names. A UTxO can be spent only once, so a Canvas id, and
 //// every token named after it, can be opened only once.
 
+use aiken/collection/dict
 use aiken/collection/list
+use aiken/collection/pairs
 use aiken/crypto.{VerificationKeyHash, blake2b_224}
 use aiken/math
 use aiken/primitive/bytearray
 use cardano/address.{Address, Script}
-use cardano/assets.{AssetName, PolicyId}
-use cardano/transaction.{InlineDatum, OutputReference, Transaction}
+use cardano/assets.{AssetName, Assets, PolicyId}
+use cardano/transaction.{InlineDatum, OutputReference, Spend, Transaction}
 use colab/settings.{PaymentAsset, ProtocolSettings}
 
 /// Asset-name prefix of the Canvas NFT ("Cnvs"): what a Buyer receives.
@@ -53,6 +55,37 @@ pub type CanvasMint {
   /// Open a Canvas: spend `seed`, mint its Canvas NFT, state token and the
   /// Creator's Shares, and lock the state UTxO at output `state_output`.
   OpenCanvas { seed: OutputReference, state_output: Int }
+  /// Mint a Claim's Shares. The spend of the Canvas's state UTxO with
+  /// `Claim` checks the amount; this only checks that such a spend happens.
+  ClaimShares
+}
+
+/// Redeemer of the `canvas` spending validator: the actions on an Open
+/// Canvas's state UTxO. Tickets 05 to 07 add Raise price, Cancel, Buy and
+/// Redeem as further constructors.
+///
+/// ORDER MATTERS: `Claim` must stay the FIRST constructor (index 0). The
+/// ClaimShares mint rule recognises a Claim spend by comparing the redeemer's
+/// encoding, so add new actions AFTER `Claim`, never before it.
+pub type CanvasSpend {
+  /// Approve a Claim request: mint the next Halving allotment to its claimant.
+  Claim
+}
+
+/// The datum of a Claim request UTxO at the `claim_request` script (see
+/// `colab/requests`). Defined here because the Claim rule reads it.
+pub type ClaimRequest {
+  /// The `canvas` script's hash: the policy id of the Canvas's tokens.
+  canvas_policy: PolicyId,
+  /// The Canvas id (28 bytes) this request is for.
+  canvas_id: ByteArray,
+  /// IPFS CID (UTF-8 bytes) of the Contribution: the remix image.
+  contribution: ByteArray,
+  /// IPFS CID (UTF-8 bytes) of the image it remixes: the seed image or an
+  /// earlier Contribution. With `contribution` it makes the remix tree.
+  parent: ByteArray,
+  /// Who receives the Shares and the deposit back, and who may withdraw.
+  claimant: Address,
 }
 
 /// The Canvas id: blake2b-224 of the seed's output index as one byte followed
@@ -155,5 +188,127 @@ pub fn validate_open(
     state.reference_script == None,
     assets.without_lovelace(state.value) == identity,
     assets.tokens(mint, own_policy) == assets.tokens(expected_mint, own_policy),
+  }
+}
+
+/// The Canvas id of a state UTxO's value: the tail of the one `Stat…` token
+/// under `own_policy` it holds.
+pub fn state_canvas_id(value: Assets, own_policy: PolicyId) -> ByteArray {
+  expect [name] = assets.tokens(value, own_policy)
+    |> dict.keys
+    |> list.filter(fn(name) { bytearray.starts_with(name, state_prefix) })
+  bytearray.drop(name, bytearray.length(state_prefix))
+}
+
+/// The ClaimShares mint rule: the transaction spends a state UTxO of this
+/// script with the `Claim` redeemer, whose rule fixes what is minted.
+pub fn validate_claim_mint(self: Transaction, own_policy: PolicyId) -> Bool {
+  let claim: Data = Claim
+  list.any(
+    self.inputs,
+    fn(input) {
+      input.output.address.payment_credential == Script(own_policy) && pairs.get_first(
+        self.redeemers,
+        Spend(input.output_reference),
+      ) == Some(claim)
+    },
+  )
+}
+
+/// The Claim rule, for the state UTxO `own_ref` with datum `datum`. The
+/// transaction must:
+/// - find the Canvas Open, with `claims_made < cap` (no Claim past the cap,
+///   none after a Sale);
+/// - be signed by the Creator;
+/// - spend exactly one input at the `claim_request` script (`request_hash`),
+///   a request for this Canvas (its policy and id) holding at least the
+///   Protocol settings' `claim_request_deposit`;
+/// - mint under this policy exactly 2^(cap - 1 - claims_made) Shares of this
+///   Canvas, and nothing else;
+/// - pay at least those Shares to the request's claimant;
+/// - carry the state UTxO forward: one output holding this Canvas's state
+///   token, at the same address, no reference script, the same tokens and at
+///   least the same lovelace, and the same `Open` datum with `claims_made`
+///   one higher and `shares_minted` grown by the allotment.
+/// The request's own rule (`requests.validate_consume`) pays the deposit back.
+pub fn validate_claim(
+  self: Transaction,
+  own_policy: PolicyId,
+  protocol: ProtocolSettings,
+  request_hash: ByteArray,
+  datum: CanvasDatum,
+  own_ref: OutputReference,
+) -> Bool {
+  when datum is {
+    Sold { .. } -> False
+    Open {
+      creator,
+      seed_image,
+      payment_asset,
+      asking_price,
+      cap,
+      claims_made,
+      shares_minted,
+    } ->
+      if claims_made >= cap {
+        False
+      } else {
+        let Transaction { inputs, outputs, mint, extra_signatories, .. } = self
+        expect Some(own_input) = transaction.find_input(inputs, own_ref)
+        let own_output = own_input.output
+        let id = state_canvas_id(own_output.value, own_policy)
+        let shares = share_name(id)
+        let allotment = share_allotment(cap, claims_made)
+        expect [request_input] = list.filter(
+          inputs,
+          fn(input) {
+            input.output.address.payment_credential == Script(request_hash)
+          },
+        )
+        expect InlineDatum(raw_request) = request_input.output.datum
+        expect request: ClaimRequest = raw_request
+        expect [next] = list.filter(
+          outputs,
+          fn(output) {
+            assets.quantity_of(output.value, own_policy, state_name(id)) == 1
+          },
+        )
+        let next_datum = Open {
+          creator,
+          seed_image,
+          payment_asset,
+          asking_price,
+          cap,
+          claims_made: claims_made + 1,
+          shares_minted: shares_minted + allotment,
+        }
+        and {
+          list.has(extra_signatories, creator),
+          request.canvas_policy == own_policy,
+          request.canvas_id == id,
+          assets.lovelace_of(request_input.output.value) >= protocol.claim_request_deposit,
+          assets.tokens(mint, own_policy) == assets.tokens(
+            assets.from_asset(own_policy, shares, allotment),
+            own_policy,
+          ),
+          list.any(
+            outputs,
+            fn(output) {
+              output.address == request.claimant && assets.quantity_of(
+                output.value,
+                own_policy,
+                shares,
+              ) >= allotment
+            },
+          ),
+          next.address == own_output.address,
+          next.reference_script == None,
+          assets.without_lovelace(next.value) == assets.without_lovelace(
+            own_output.value,
+          ),
+          assets.lovelace_of(next.value) >= assets.lovelace_of(own_output.value),
+          next.datum == InlineDatum(next_datum),
+        }
+      }
   }
 }

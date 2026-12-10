@@ -1,5 +1,6 @@
 import { type Canvas, listCanvases } from 'colab-pot-off-chain'
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { CanvasDetail } from './canvas/CanvasDetail'
 import { CanvasList } from './canvas/CanvasList'
 import { connectChain, loadProtocol, settingsPolicyId } from './canvas/chain'
 import { OpenCanvas, type Protocol } from './canvas/OpenCanvas'
@@ -9,7 +10,7 @@ import { shortAddress } from './wallet/network'
 const chain = connectChain(NETWORK)
 const SETTINGS_POLICY = settingsPolicyId()
 
-type Page = 'canvases' | 'open'
+type Page = 'canvases' | 'open' | { canvas: string }
 
 export default function App() {
   const [page, setPage] = useState<Page>('canvases')
@@ -59,12 +60,31 @@ export default function App() {
       </nav>
 
       <main>
-        {page === 'canvases' ? (
+        {typeof page === 'object' ? (
+          (() => {
+            const canvas = canvases?.find((c) => c.id === page.canvas)
+            return canvas && protocol ? (
+              <CanvasDetail
+                key={canvas.id}
+                chain={chain}
+                protocol={protocol}
+                canvas={canvas}
+                wallet={state.status === 'connected' ? state.wallet : null}
+                walletAddress={state.status === 'connected' ? state.address : null}
+                onConnect={() => setDrawerOpen(true)}
+                onChanged={() => void refresh()}
+              />
+            ) : (
+              <section className="empty"><h1>Canvas</h1><p>Loading the Canvas…</p></section>
+            )
+          })()
+        ) : page === 'canvases' ? (
           <CanvasList
             canvases={canvases}
             error={loadError}
             mainnet={NETWORK === 'mainnet'}
             onOpen={() => setPage('open')}
+            onSelect={(id) => setPage({ canvas: id })}
           />
         ) : protocol ? (
           <OpenCanvas

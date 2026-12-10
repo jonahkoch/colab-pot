@@ -9,10 +9,11 @@ type Props = {
   error: string | null
   mainnet: boolean
   onOpen: () => void
+  onSelect: (id: string) => void
 }
 
 /** The Canvas list: one card per Canvas, image first. */
-export function CanvasList({ canvases, error, mainnet, onOpen }: Props) {
+export function CanvasList({ canvases, error, mainnet, onOpen, onSelect }: Props) {
   if (error) return <section className="empty"><h1>Canvases</h1><p className="error" role="alert">{error}</p></section>
   if (canvases === null) return <section className="empty"><h1>Canvases</h1><p>Loading Canvases…</p></section>
   const open = canvases.filter((c) => c.datum.state === 'open')
@@ -33,6 +34,7 @@ export function CanvasList({ canvases, error, mainnet, onOpen }: Props) {
           const card = canvasCard(c.datum, mainnet)
           return (
             <li key={c.id} className="canvas-card" data-testid="canvas-card">
+              <button className="card-link" onClick={() => onSelect(c.id)} aria-label={`Canvas ${c.id.slice(0, 8)}`}>
               <div className="canvas-image">
                 <img src={imageUrl(c.datum.seedImage)} alt="Seed image" loading="lazy" />
                 <span className="price-tag">{card.price}</span>
@@ -43,6 +45,7 @@ export function CanvasList({ canvases, error, mainnet, onOpen }: Props) {
                   {card.claims} · Creator {shortAddress(c.datum.creator, 6, 4)}
                 </p>
               </div>
+              </button>
             </li>
           )
         })}
