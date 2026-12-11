@@ -100,6 +100,16 @@ Known limits, accepted for this MVP:
 - **Locked funds (info).** Anything sent to the `canvas` or `claim_request` address without a valid datum is locked forever. A claimant whose address is a script cannot withdraw a request. The fee address must be a key address, because fee outputs carry a datum tag.
 - `giftcard.ak` is the scaffold's example validator and is never deployed.
 
+## Roadmap
+
+These come from testing the live site. They are out of scope for the hackathon because each one changes the contracts or is a product of its own:
+
+- **The NFT shows the latest approved image.** Today the Canvas NFT's image is set once, when the Canvas opens (CIP-25 metadata), so a Buyer receives the seed image. Moving the NFT to CIP-68, which keeps an updatable reference datum, would let each approved Claim update the image the Buyer gets. That needs contract changes, a new review and a redeploy.
+- **Composite images.** We still need to decide how contributions combine: a layered composite, a grid, or each approved remix replacing the last.
+- **A remix editor.** Picking an image to remix would open an editor where you can add uploads or apply AI edits, through an API or your own connected accounts. The result is snapshotted and sent as your Claim request.
+- **A gallery of sold Canvases** with their sale prices, including Canvases whose Vaults are fully redeemed (this needs a chain indexer).
+- **Before mainnet:** an external audit, more stablecoins through Settings, and resale royalties for Share holders.
+
 ## Network
 
 `CARDANO_NETWORK` in the committed root [`.env`](.env) picks the network for every component, including the frontend. It is `preprod`. See [`.env.example`](.env.example) for every variable.
