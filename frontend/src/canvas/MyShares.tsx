@@ -1,11 +1,14 @@
 import type { BrowserWallet } from '@meshsdk/core'
 import {
   type Canvas,
+  type ClaimRequestEntry,
   type Holding,
+  formatAmount,
   holdingsIn,
   redeemErrors,
   redeemParts,
   shareUtxosOf,
+  withdrawRequestParts,
 } from 'colab-pot-off-chain'
 import { useCallback, useEffect, useState } from 'react'
 import { type Chain, CONFIRMING, CONFIRM_SLOW, waitForTx } from './chain'
@@ -16,7 +19,10 @@ type Props = {
   chain: Chain
   protocol: Protocol | null
   canvases: Canvas[] | null
+  /** Every waiting Claim request; this wallet's stranded ones are listed for withdrawal. */
+  claimRequests: ClaimRequestEntry[]
   wallet: BrowserWallet | null
+  walletAddress: string | null
   onConnect: () => void
   onSelect: (id: string) => void
   /** Re-read the Canvases after a Redemption. */
@@ -34,7 +40,7 @@ type Status =
  * Open Canvases show the holder's percentage and its value at the Asking
  * price; Sold ones get a Redeem panel.
  */
-export function MyShares({ chain, protocol, canvases, wallet, onConnect, onSelect, onChanged }: Props) {
+export function MyShares({ chain, protocol, canvases, claimRequests, wallet, walletAddress, onConnect, onSelect, onChanged }: Props) {
   const mainnet = chain.network === 'mainnet'
   const [holdings, setHoldings] = useState<Holding[] | null>(null)
   const [status, setStatus] = useState<Status>({ kind: 'idle' })
@@ -89,6 +95,28 @@ export function MyShares({ chain, protocol, canvases, wallet, onConnect, onSelec
     }
   }
 
+  async function withdraw(request: ClaimRequestEntry) {
+    if (!wallet) return
+    try {
+      setStatus({ kind: 'working', step: 'Building the withdrawal…' })
+      const built = await chain.builder.build(withdrawRequestParts({ request }), { payer: wallet as never })
+      setStatus({ kind: 'working', step: 'Waiting for your wallet to sign…' })
+      const txHash = await wallet.submitTx(await wallet.signTx(built.tx, true))
+      setStatus({ kind: 'working', step: CONFIRMING })
+      if (!(await waitForTx(chain.provider, txHash))) {
+        setStatus({ kind: 'error', message: `Transaction ${txHash.slice(0, 16)}… ${CONFIRM_SLOW}` })
+        return
+      }
+      setStatus({ kind: 'done', message: `Claim request withdrawn; your deposit is back. Transaction ${txHash.slice(0, 16)}…` })
+      onChanged()
+    } catch (e) {
+      setStatus({ kind: 'error', message: e instanceof Error ? e.message : String(e) })
+    }
+  }
+
+  // My requests whose Canvas was sold or cancelled: they can never be approved, only withdrawn.
+  const openIds = new Set((canvases ?? []).filter((c) => c.datum.state === 'open').map((c) => c.id))
+  const stranded = claimRequests.filter((r) => r.datum.claimant === walletAddress && !openIds.has(r.datum.canvasId))
   const sold = holdings.filter((h) => h.canvas.datum.state === 'sold')
   const open = holdings.filter((h) => h.canvas.datum.state === 'open')
   const busy = status.kind === 'working'
@@ -96,7 +124,25 @@ export function MyShares({ chain, protocol, canvases, wallet, onConnect, onSelec
   return (
     <section className="my-shares" data-testid="my-shares">
       <h1>My Shares</h1>
-      {holdings.length === 0 && <p className="muted">You don't hold any Shares yet.</p>}
+      {stranded.length > 0 && (
+        <>
+          <h2>Closed Claim requests</h2>
+          <p className="muted">These Canvases were sold or cancelled before your Claim was approved. Withdraw to get your deposit back.</p>
+          <ul className="holding-list">
+            {stranded.map((r) => (
+              <li key={`${r.utxo.input.txHash}#${r.utxo.input.outputIndex}`} className="holding-row stranded-row" data-testid="stranded-request">
+                <span>Canvas {r.datum.canvasId.slice(0, 8)}</span>
+                <span className="muted">deposit {formatAmount(r.deposit)} {mainnet ? "ADA" : "tADA"}</span>
+                <button className="btn btn-primary" disabled={busy} onClick={() => void withdraw(r)}>
+                  Withdraw
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+
+      {holdings.length === 0 && stranded.length === 0 && <p className="muted">You don't hold any Shares yet.</p>}
 
       {sold.length > 0 && (
         <>

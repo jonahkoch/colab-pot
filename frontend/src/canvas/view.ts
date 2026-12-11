@@ -143,15 +143,22 @@ export function redeemPreview(d: SoldCanvasDatum, x: bigint, mainnet = false) {
 
 export type ClaimNotice = {
   canvasId: string
-  /** approve: Claim requests waiting on this wallet as Creator. mine: this wallet's own requests waiting on a Creator. */
-  kind: 'approve' | 'mine'
+  /**
+   * approve: Claim requests waiting on this wallet as Creator. mine: this
+   * wallet's own requests waiting on a Creator. closed: this wallet's own
+   * requests on a Canvas that was sold or cancelled, which can only be
+   * withdrawn now (the deposit comes back).
+   */
+  kind: 'approve' | 'closed' | 'mine'
   count: number
 }
 
+const NOTICE_ORDER: Record<ClaimNotice['kind'], number> = { approve: 0, closed: 1, mine: 2 }
+
 /**
  * What a connected wallet should hear about: Claim requests waiting for its
- * approval (on Open Canvases it created), and its own requests still waiting.
- * Requests on sold or unknown Canvases are ignored.
+ * approval (on Open Canvases it created), its own requests still waiting, and
+ * its own requests stranded on a sold or cancelled (no longer listed) Canvas.
  */
 export function claimNotices(
   canvases: readonly { id: string; datum: { state: string; creator?: string } }[],
@@ -159,7 +166,7 @@ export function claimNotices(
   keyHash: string,
   address: string,
 ): ClaimNotice[] {
-  const open = new Map(canvases.filter((c) => c.datum.state === 'open').map((c) => [c.id, c]))
+  const byId = new Map(canvases.map((c) => [c.id, c]))
   const counts = new Map<string, ClaimNotice>()
   const bump = (canvasId: string, kind: ClaimNotice['kind']) => {
     const k = `${kind}:${canvasId}`
@@ -168,18 +175,21 @@ export function claimNotices(
     counts.set(k, n)
   }
   for (const r of requests) {
-    const c = open.get(r.datum.canvasId)
-    if (!c) continue
-    if (c.datum.creator === keyHash) bump(c.id, 'approve')
+    const c = byId.get(r.datum.canvasId)
+    if (!c || c.datum.state !== 'open') {
+      if (r.datum.claimant === address) bump(r.datum.canvasId, 'closed')
+    } else if (c.datum.creator === keyHash) bump(c.id, 'approve')
     else if (r.datum.claimant === address) bump(c.id, 'mine')
   }
-  return [...counts.values()].sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'approve' ? -1 : 1))
+  return [...counts.values()].sort((a, b) => NOTICE_ORDER[a.kind] - NOTICE_ORDER[b.kind])
 }
 
 /** Banner text for one notice. */
 export function claimNoticeText(n: ClaimNotice): string {
   const s = n.count === 1 ? '' : 's'
-  return n.kind === 'approve'
-    ? `${n.count} Claim request${s} waiting for your approval on Canvas ${n.canvasId.slice(0, 8)}`
-    : `Your ${n.count} Claim request${s} on Canvas ${n.canvasId.slice(0, 8)} ${n.count === 1 ? 'is' : 'are'} waiting for the Creator`
+  const canvas = `Canvas ${n.canvasId.slice(0, 8)}`
+  if (n.kind === 'approve') return `${n.count} Claim request${s} waiting for your approval on ${canvas}`
+  if (n.kind === 'closed')
+    return `${canvas} closed before your Claim was approved: withdraw your deposit${s} in My Shares`
+  return `Your ${n.count} Claim request${s} on ${canvas} ${n.count === 1 ? 'is' : 'are'} waiting for the Creator`
 }

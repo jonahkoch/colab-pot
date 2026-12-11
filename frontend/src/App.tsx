@@ -90,7 +90,7 @@ export default function App() {
             <button
               key={`${n.kind}:${n.canvasId}`}
               className={`notice notice-${n.kind}`}
-              onClick={() => setPage({ canvas: n.canvasId, approvals: n.kind === 'approve' })}
+              onClick={() => setPage(n.kind === 'closed' ? 'shares' : { canvas: n.canvasId, approvals: n.kind === 'approve' })}
             >
               {claimNoticeText(n)} <span aria-hidden="true">→</span>
             </button>
@@ -123,7 +123,9 @@ export default function App() {
             chain={chain}
             protocol={protocol}
             canvases={canvases}
+            claimRequests={claimRequests}
             wallet={state.status === 'connected' ? state.wallet : null}
+            walletAddress={state.status === 'connected' ? state.address : null}
             onConnect={() => setDrawerOpen(true)}
             onSelect={(id) => setPage({ canvas: id })}
             onChanged={() => void refresh()}
