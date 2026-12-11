@@ -147,24 +147,28 @@ export type ClaimNotice = {
    * approve: Claim requests waiting on this wallet as Creator. mine: this
    * wallet's own requests waiting on a Creator. closed: this wallet's own
    * requests on a Canvas that was sold or cancelled, which can only be
-   * withdrawn now (the deposit comes back).
+   * withdrawn now (the deposit comes back). declined: this wallet's own
+   * requests its Creator declined; withdrawing returns the deposit.
    */
-  kind: 'approve' | 'closed' | 'mine'
+  kind: 'approve' | 'declined' | 'closed' | 'mine'
   count: number
 }
 
-const NOTICE_ORDER: Record<ClaimNotice['kind'], number> = { approve: 0, closed: 1, mine: 2 }
+const NOTICE_ORDER: Record<ClaimNotice['kind'], number> = { approve: 0, declined: 1, closed: 2, mine: 3 }
 
 /**
  * What a connected wallet should hear about: Claim requests waiting for its
  * approval (on Open Canvases it created), its own requests still waiting, and
  * its own requests stranded on a sold or cancelled (no longer listed) Canvas.
+ * Requests in `declined` (refs `txHash#index`) leave the Creator's list and
+ * tell the claimant to withdraw.
  */
 export function claimNotices(
   canvases: readonly { id: string; datum: { state: string; creator?: string } }[],
-  requests: readonly { datum: { canvasId: string; claimant: string } }[],
+  requests: readonly { utxo: { input: { txHash: string; outputIndex: number } }; datum: { canvasId: string; claimant: string } }[],
   keyHash: string,
   address: string,
+  declined: ReadonlySet<string> = new Set(),
 ): ClaimNotice[] {
   const byId = new Map(canvases.map((c) => [c.id, c]))
   const counts = new Map<string, ClaimNotice>()
@@ -178,6 +182,8 @@ export function claimNotices(
     const c = byId.get(r.datum.canvasId)
     if (!c || c.datum.state !== 'open') {
       if (r.datum.claimant === address) bump(r.datum.canvasId, 'closed')
+    } else if (declined.has(`${r.utxo.input.txHash}#${r.utxo.input.outputIndex}`)) {
+      if (r.datum.claimant === address) bump(c.id, 'declined')
     } else if (c.datum.creator === keyHash) bump(c.id, 'approve')
     else if (r.datum.claimant === address) bump(c.id, 'mine')
   }
@@ -189,6 +195,8 @@ export function claimNoticeText(n: ClaimNotice): string {
   const s = n.count === 1 ? '' : 's'
   const canvas = `Canvas ${n.canvasId.slice(0, 8)}`
   if (n.kind === 'approve') return `${n.count} Claim request${s} waiting for your approval on ${canvas}`
+  if (n.kind === 'declined')
+    return `The Creator of ${canvas} declined your Claim request${s}: withdraw your deposit${s}`
   if (n.kind === 'closed')
     return `${canvas} closed before your Claim was approved: withdraw your deposit${s} in My Shares`
   return `Your ${n.count} Claim request${s} on ${canvas} ${n.count === 1 ? 'is' : 'are'} waiting for the Creator`
