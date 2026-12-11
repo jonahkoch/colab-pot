@@ -23,14 +23,37 @@ describe('claimNotices', () => {
     ])
   })
 
-  it('ignores sold and unknown Canvases, and is empty when nothing waits', () => {
-    expect(claimNotices(canvases, [req('cccccccc33', 'addr_me'), req('zzzz', 'addr_me')], me.keyHash, me.address)).toEqual([])
+  it("flags my requests on sold or vanished (cancelled) Canvases as closed, and ignores others'", () => {
+    expect(
+      claimNotices(
+        canvases,
+        [req('cccccccc33', 'addr_me'), req('zzzzzzzz44', 'addr_me'), req('zzzzzzzz44', 'addr_me'), req('cccccccc33', 'addr_x')],
+        me.keyHash,
+        me.address,
+      ),
+    ).toEqual([
+      { canvasId: 'cccccccc33', kind: 'closed', count: 1 },
+      { canvasId: 'zzzzzzzz44', kind: 'closed', count: 2 },
+    ])
+  })
+
+  it('lists approvals first, then closed, then my waiting requests; empty when nothing waits', () => {
+    const kinds = claimNotices(
+      canvases,
+      [req('bbbbbbbb22', 'addr_me'), req('cccccccc33', 'addr_me'), req('aaaaaaaa11', 'addr_x')],
+      me.keyHash,
+      me.address,
+    ).map((n) => n.kind)
+    expect(kinds).toEqual(['approve', 'closed', 'mine'])
     expect(claimNotices(canvases, [], me.keyHash, me.address)).toEqual([])
   })
 
   it('words the banner', () => {
     expect(claimNoticeText({ canvasId: 'aaaaaaaa11', kind: 'approve', count: 2 })).toBe(
       '2 Claim requests waiting for your approval on Canvas aaaaaaaa',
+    )
+    expect(claimNoticeText({ canvasId: 'cccccccc33', kind: 'closed', count: 1 })).toBe(
+      'Canvas cccccccc closed before your Claim was approved: withdraw your deposit in My Shares',
     )
     expect(claimNoticeText({ canvasId: 'bbbbbbbb22', kind: 'mine', count: 1 })).toBe(
       'Your 1 Claim request on Canvas bbbbbbbb is waiting for the Creator',

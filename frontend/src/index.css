@@ -297,3 +297,10 @@ main { padding: var(--space-6) var(--space-5); max-width: 1100px; margin: 0 auto
 }
 .notice-approve { background: var(--color-secondary); color: var(--color-ink); }
 .notice-mine { background: var(--color-surface); color: var(--color-ink); }
+
+/* Claim requests stranded on a sold or cancelled Canvas: withdraw only. */
+.stranded-row {
+  display: flex; align-items: center; gap: var(--space-3);
+  padding: var(--space-3); border: 1px solid var(--money-line); border-radius: var(--radius-md);
+}
+.stranded-row .muted { flex: 1; }
