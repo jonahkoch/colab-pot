@@ -1,18 +1,19 @@
 import { deserializeAddress } from '@meshsdk/core'
-import { type Canvas, listCanvases } from 'colab-pot-off-chain'
+import { type Canvas, type ClaimRequestEntry, listCanvases, listClaimRequests } from 'colab-pot-off-chain'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { CanvasDetail } from './canvas/CanvasDetail'
 import { CanvasList } from './canvas/CanvasList'
 import { connectChain, loadProtocol, settingsPolicyId } from './canvas/chain'
 import { MyShares } from './canvas/MyShares'
 import { OpenCanvas, type Protocol } from './canvas/OpenCanvas'
+import { claimNotices, claimNoticeText } from './canvas/view'
 import { installedWallets, NETWORK, useWallet } from './wallet/useWallet'
 import { shortAddress } from './wallet/network'
 
 const chain = connectChain(NETWORK)
 const SETTINGS_POLICY = settingsPolicyId()
 
-type Page = 'canvases' | 'open' | 'shares' | { canvas: string }
+type Page = 'canvases' | 'open' | 'shares' | { canvas: string; approvals?: boolean }
 
 export default function App() {
   const [page, setPage] = useState<Page>('canvases')
@@ -23,6 +24,7 @@ export default function App() {
 
   const [protocol, setProtocol] = useState<Protocol | null>(null)
   const [canvases, setCanvases] = useState<Canvas[] | null>(null)
+  const [claimRequests, setClaimRequests] = useState<ClaimRequestEntry[]>([])
   const [loadError, setLoadError] = useState<string | null>(
     SETTINGS_POLICY ? null : `coLab Pot isn't deployed on ${NETWORK} in this build: set VITE_SETTINGS_POLICY_ID.`,
   )
@@ -34,6 +36,8 @@ export default function App() {
       setProtocol(p)
       setCanvases(await listCanvases(chain.provider, p.script, chain.networkId))
       setLoadError(null)
+      // Every waiting Claim request, for the connected wallet's notices. A failure here only hides them.
+      setClaimRequests(await listClaimRequests(chain.provider, chain.networkId).catch(() => []))
     } catch (e) {
       setLoadError(`Could not read Canvases on ${NETWORK}: ${e instanceof Error ? e.message : String(e)}`)
     }
@@ -46,6 +50,14 @@ export default function App() {
         ? { wallet: state.wallet, keyHash: deserializeAddress(state.address).pubKeyHash }
         : null,
     [state],
+  )
+
+  const notices = useMemo(
+    () =>
+      state.status === 'connected' && canvases
+        ? claimNotices(canvases, claimRequests, deserializeAddress(state.address).pubKeyHash, state.address)
+        : [],
+    [state, canvases, claimRequests],
   )
 
   const walletLabel =
@@ -72,13 +84,28 @@ export default function App() {
         </button>
       </nav>
 
+      {notices.length > 0 && (
+        <div className="notices" role="status" data-testid="claim-notices">
+          {notices.map((n) => (
+            <button
+              key={`${n.kind}:${n.canvasId}`}
+              className={`notice notice-${n.kind}`}
+              onClick={() => setPage({ canvas: n.canvasId, approvals: n.kind === 'approve' })}
+            >
+              {claimNoticeText(n)} <span aria-hidden="true">→</span>
+            </button>
+          ))}
+        </div>
+      )}
+
       <main>
         {typeof page === 'object' ? (
           (() => {
             const canvas = canvases?.find((c) => c.id === page.canvas)
             return canvas && protocol ? (
               <CanvasDetail
-                key={canvas.id}
+                key={`${canvas.id}:${page.approvals ? 'approvals' : ''}`}
+                initialTab={page.approvals ? 'approvals' : undefined}
                 chain={chain}
                 protocol={protocol}
                 canvas={canvas}

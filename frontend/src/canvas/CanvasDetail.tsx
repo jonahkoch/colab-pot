@@ -34,6 +34,8 @@ type Props = {
   onConnect: () => void
   /** Re-read the Canvas after a transaction. */
   onChanged: () => void
+  /** Open the drawer on this tab (the Creator's notice opens Approvals). */
+  initialTab?: Tab
 }
 
 type Status =
@@ -45,12 +47,12 @@ type Status =
 type Tab = 'request' | 'approvals' | 'buy'
 
 /** Canvas detail: image, Share bar, remix tree, and the bottom drawer (Request Claim, approvals, Buy). */
-export function CanvasDetail({ chain, protocol, canvas, wallet, walletAddress, onConnect, onChanged }: Props) {
+export function CanvasDetail({ chain, protocol, canvas, wallet, walletAddress, onConnect, onChanged, initialTab }: Props) {
   const mainnet = chain.network === 'mainnet'
   const [requests, setRequests] = useState<ClaimRequestEntry[]>([])
   const [history, setHistory] = useState<ClaimRecord[]>([])
   const [status, setStatus] = useState<Status>({ kind: 'idle' })
-  const [tab, setTab] = useState<Tab>('request')
+  const [tab, setTab] = useState<Tab>(initialTab ?? 'request')
 
   const load = useCallback(async () => {
     try {

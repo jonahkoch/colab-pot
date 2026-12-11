@@ -287,3 +287,13 @@ main { padding: var(--space-6) var(--space-5); max-width: 1100px; margin: 0 auto
 .claim-history th, .claim-history td { text-align: left; padding: var(--space-2); border-bottom: 1px solid var(--color-surface-sunk); vertical-align: middle; }
 .history-images { display: flex; align-items: center; gap: var(--space-2); }
 .history-images img { width: 32px; height: 32px; object-fit: cover; border-radius: var(--radius-sm); background: var(--color-surface-sunk); }
+
+/* Claim notices for the connected wallet, under the nav. */
+.notices { display: flex; flex-direction: column; gap: var(--space-2); max-width: 1100px; margin: var(--space-4) auto 0; padding: 0 var(--space-5); }
+.notice {
+  text-align: left; cursor: pointer; font: inherit; font-weight: 600;
+  padding: var(--space-3) var(--space-4); border: 2px solid var(--color-ink); border-radius: 12px;
+  box-shadow: 3px 3px 0 var(--color-ink);
+}
+.notice-approve { background: var(--color-secondary); color: var(--color-ink); }
+.notice-mine { background: var(--color-surface); color: var(--color-ink); }
