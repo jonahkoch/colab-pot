@@ -4,6 +4,8 @@ Co-own what you make together. A Creator opens a **Canvas** on Cardano with a se
 
 Built for the Cardano DevX Hackathon (10–13 Dec 2026).
 
+> **Try it live: https://colab-pot.vercel.app** (Cardano preprod; switch a CIP-30 wallet such as Eternl or Lace to preprod and fund it from the [testnet faucet](https://docs.cardano.org/cardano-testnets/tools/faucet)).
+>
 > Status: complete for the hackathon. Every rule is enforced on chain, and the protocol is live on Cardano preprod with an end-to-end demo (below). A pitch is in [`docs/pitch/coLab-Pot-pitch.pdf`](docs/pitch/coLab-Pot-pitch.pdf).
 
 ## Team
