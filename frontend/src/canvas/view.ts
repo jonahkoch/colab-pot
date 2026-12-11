@@ -140,3 +140,46 @@ export function redeemPreview(d: SoldCanvasDatum, x: bigint, mainnet = false) {
     last: x === d.sharesLeft,
   }
 }
+
+export type ClaimNotice = {
+  canvasId: string
+  /** approve: Claim requests waiting on this wallet as Creator. mine: this wallet's own requests waiting on a Creator. */
+  kind: 'approve' | 'mine'
+  count: number
+}
+
+/**
+ * What a connected wallet should hear about: Claim requests waiting for its
+ * approval (on Open Canvases it created), and its own requests still waiting.
+ * Requests on sold or unknown Canvases are ignored.
+ */
+export function claimNotices(
+  canvases: readonly { id: string; datum: { state: string; creator?: string } }[],
+  requests: readonly { datum: { canvasId: string; claimant: string } }[],
+  keyHash: string,
+  address: string,
+): ClaimNotice[] {
+  const open = new Map(canvases.filter((c) => c.datum.state === 'open').map((c) => [c.id, c]))
+  const counts = new Map<string, ClaimNotice>()
+  const bump = (canvasId: string, kind: ClaimNotice['kind']) => {
+    const k = `${kind}:${canvasId}`
+    const n = counts.get(k) ?? { canvasId, kind, count: 0 }
+    n.count += 1
+    counts.set(k, n)
+  }
+  for (const r of requests) {
+    const c = open.get(r.datum.canvasId)
+    if (!c) continue
+    if (c.datum.creator === keyHash) bump(c.id, 'approve')
+    else if (r.datum.claimant === address) bump(c.id, 'mine')
+  }
+  return [...counts.values()].sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'approve' ? -1 : 1))
+}
+
+/** Banner text for one notice. */
+export function claimNoticeText(n: ClaimNotice): string {
+  const s = n.count === 1 ? '' : 's'
+  return n.kind === 'approve'
+    ? `${n.count} Claim request${s} waiting for your approval on Canvas ${n.canvasId.slice(0, 8)}`
+    : `Your ${n.count} Claim request${s} on Canvas ${n.canvasId.slice(0, 8)} ${n.count === 1 ? 'is' : 'are'} waiting for the Creator`
+}
