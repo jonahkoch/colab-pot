@@ -111,10 +111,7 @@ export default function App() {
             chain={chain}
             script={protocol?.script ?? null}
             wallet={creatorWallet}
-            onChanged={() => {
-              // Give the indexer a moment, then re-read the Canvases.
-              setTimeout(() => { void refresh() }, 20_000)
-            }}
+            onChanged={() => { void refresh() }}
           />
         ) : protocol ? (
           <OpenCanvas
@@ -122,10 +119,7 @@ export default function App() {
             protocol={protocol}
             wallet={state.status === 'connected' ? state.wallet : null}
             onConnect={() => setDrawerOpen(true)}
-            onOpened={() => {
-              // Give the indexer a moment, then show the new Canvas in the list.
-              setTimeout(() => { void refresh().then(() => setPage('canvases')) }, 20_000)
-            }}
+            onOpened={() => { void refresh().then(() => setPage('canvases')) }}
           />
         ) : (
           <section className="empty">

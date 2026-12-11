@@ -10,7 +10,7 @@ import {
   sharesIn,
 } from 'colab-pot-off-chain'
 import { useEffect, useState } from 'react'
-import type { Chain } from './chain'
+import { type Chain, CONFIRMING, CONFIRM_SLOW, waitForTx } from './chain'
 
 type Props = {
   canvas: Canvas
@@ -61,6 +61,12 @@ export function CreatorControls({ canvas, chain, script, wallet, onChanged }: Pr
       const built = await chain.builder.build(parts, { payer: wallet as never })
       setStatus({ kind: 'working', step: 'Waiting for your wallet to sign…' })
       const txHash = await wallet.signTx(built.tx, true).then((signed) => wallet.submitTx(signed))
+      // Stay busy (buttons disabled) until the chain has it, then re-read.
+      setStatus({ kind: 'working', step: CONFIRMING })
+      if (!(await waitForTx(chain.provider, txHash))) {
+        setStatus({ kind: 'error', message: `Transaction ${txHash.slice(0, 16)}… ${CONFIRM_SLOW}` })
+        return
+      }
       setStatus({ kind: 'done', message: done })
       onChanged(txHash)
     } catch (e) {

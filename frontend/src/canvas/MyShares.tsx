@@ -8,7 +8,7 @@ import {
   shareUtxosOf,
 } from 'colab-pot-off-chain'
 import { useCallback, useEffect, useState } from 'react'
-import type { Chain } from './chain'
+import { type Chain, CONFIRMING, CONFIRM_SLOW, waitForTx } from './chain'
 import type { Protocol } from './OpenCanvas'
 import { holdingView, redeemPreview } from './view'
 
@@ -76,9 +76,14 @@ export function MyShares({ chain, protocol, canvases, wallet, onConnect, onSelec
       const built = await chain.builder.build(parts, { payer: wallet as never })
       setStatus({ kind: 'working', step: 'Waiting for your wallet to sign…' })
       const txHash = await wallet.submitTx(await wallet.signTx(built.tx, true))
+      // Stay busy (buttons disabled) until the chain has it, then re-read.
+      setStatus({ kind: 'working', step: CONFIRMING })
+      if (!(await waitForTx(chain.provider, txHash))) {
+        setStatus({ kind: 'error', message: `Transaction ${txHash.slice(0, 16)}… ${CONFIRM_SLOW}` })
+        return
+      }
       setStatus({ kind: 'done', message: `Redeemed. Your cut of the Vault is in your wallet. Transaction ${txHash.slice(0, 16)}…` })
-      // Give the indexer a moment, then re-read.
-      setTimeout(() => { onChanged() }, 20_000)
+      onChanged()
     } catch (e) {
       setStatus({ kind: 'error', message: e instanceof Error ? e.message : String(e) })
     }

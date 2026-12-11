@@ -79,3 +79,35 @@ export async function loadProtocol(chain: Chain, policyId: string) {
   const settings: ProtocolSettings = readSettingsUtxo(utxo, chain.networkId).current
   return { utxo, settings, script: canvasScript(policyId) }
 }
+
+/** What the confirmation poll needs from a provider. */
+export type TxLookup = Pick<IFetcher, 'fetchTxInfo'>
+
+export const CONFIRM_POLL_MS = 5_000
+export const CONFIRM_TIMEOUT_MS = 180_000
+
+/**
+ * Resolve once the provider has indexed the transaction, so a re-read sees its
+ * outputs. Polls every 5 s; the provider answers "not found" until then.
+ * Returns false (does not throw) if it is still unseen after 3 minutes.
+ */
+export async function waitForTx(
+  provider: TxLookup,
+  txHash: string,
+  { pollMs = CONFIRM_POLL_MS, timeoutMs = CONFIRM_TIMEOUT_MS, sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms)) } = {},
+): Promise<boolean> {
+  for (let waited = 0; waited <= timeoutMs; waited += pollMs) {
+    try {
+      if (await provider.fetchTxInfo(txHash)) return true
+    } catch {
+      // Not indexed yet (404) or a transient error: keep polling.
+    }
+    await sleep(pollMs)
+  }
+  return false
+}
+
+/** Status text while a submitted transaction waits for the chain. */
+export const CONFIRMING = 'Submitted. Waiting for the chain to confirm it (usually under a minute)…'
+/** Shown when the wait times out; the transaction may still land. */
+export const CONFIRM_SLOW = 'still unconfirmed after 3 minutes. It may land shortly: refresh before trying again.'

@@ -17,7 +17,7 @@ import {
 } from 'colab-pot-off-chain'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { shortAddress } from '../wallet/network'
-import { type Chain, imageUrl, pinningEndpoint } from './chain'
+import { type Chain, CONFIRMING, CONFIRM_SLOW, imageUrl, pinningEndpoint, waitForTx } from './chain'
 import type { Protocol } from './OpenCanvas'
 import { BuyPanel } from './BuyPanel'
 import { ClaimHistory } from './ClaimHistory'
@@ -97,9 +97,15 @@ export function CanvasDetail({ chain, protocol, canvas, wallet, walletAddress, o
       const built = await chain.builder.build(await build(), { payer: wallet as never })
       setStatus({ kind: 'working', step: 'Waiting for your wallet to sign…' })
       const txHash = await wallet.submitTx(await wallet.signTx(built.tx, true))
+      // Stay busy (buttons disabled) until the chain has it, then re-read.
+      setStatus({ kind: 'working', step: CONFIRMING })
+      if (!(await waitForTx(chain.provider, txHash))) {
+        setStatus({ kind: 'error', message: `Transaction ${txHash.slice(0, 16)}… ${CONFIRM_SLOW}` })
+        return
+      }
+      await load()
+      onChanged()
       setStatus({ kind: 'done', message: `${done} Transaction ${txHash.slice(0, 16)}…` })
-      // Give the indexer a moment, then re-read.
-      setTimeout(() => { void load(); onChanged() }, 20_000)
     } catch (e) {
       setStatus({ kind: 'error', message: e instanceof Error ? e.message : String(e) })
     }
