@@ -11,7 +11,7 @@ import {
   pinFile,
 } from 'colab-pot-off-chain'
 import { useEffect, useMemo, useState } from 'react'
-import { type Chain, pinningEndpoint } from './chain'
+import { type Chain, CONFIRMING, CONFIRM_SLOW, pinningEndpoint, waitForTx } from './chain'
 import { openPreview } from './view'
 
 export type Protocol = { utxo: UTxO; settings: ProtocolSettings; script: PlutusScript }
@@ -80,6 +80,12 @@ export function OpenCanvas({ chain, protocol, wallet, onConnect, onOpened }: Pro
       setStatus({ kind: 'working', step: 'Waiting for your wallet to sign…' })
       const signed = await wallet.signTx(built.tx, true)
       const txHash = await wallet.submitTx(signed)
+      // Stay busy (button disabled) until the chain has it, then show the list.
+      setStatus({ kind: 'working', step: CONFIRMING })
+      if (!(await waitForTx(chain.provider, txHash))) {
+        setStatus({ kind: 'error', message: `Transaction ${txHash.slice(0, 16)}… ${CONFIRM_SLOW}` })
+        return
+      }
       setStatus({ kind: 'done', txHash })
       onOpened(txHash)
     } catch (e) {
