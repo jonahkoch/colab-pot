@@ -1,5 +1,5 @@
 import { deserializeAddress } from '@meshsdk/core'
-import { type Canvas, type ClaimRequestEntry, listCanvases, listClaimRequests } from 'colab-pot-off-chain'
+import { type Canvas, type ClaimRequestEntry, getDeclinedRequests, listCanvases, listClaimRequests } from 'colab-pot-off-chain'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { CanvasDetail } from './canvas/CanvasDetail'
 import { CanvasList } from './canvas/CanvasList'
@@ -25,6 +25,7 @@ export default function App() {
   const [protocol, setProtocol] = useState<Protocol | null>(null)
   const [canvases, setCanvases] = useState<Canvas[] | null>(null)
   const [claimRequests, setClaimRequests] = useState<ClaimRequestEntry[]>([])
+  const [declined, setDeclined] = useState<ReadonlySet<string>>(new Set())
   const [loadError, setLoadError] = useState<string | null>(
     SETTINGS_POLICY ? null : `coLab Pot isn't deployed on ${NETWORK} in this build: set VITE_SETTINGS_POLICY_ID.`,
   )
@@ -34,8 +35,10 @@ export default function App() {
     try {
       const p = await loadProtocol(chain, SETTINGS_POLICY)
       setProtocol(p)
-      setCanvases(await listCanvases(chain.provider, p.script, chain.networkId))
+      const list = await listCanvases(chain.provider, p.script, chain.networkId)
+      setCanvases(list)
       setLoadError(null)
+      setDeclined(await getDeclinedRequests(chain.provider as never, list).catch(() => new Set<string>()))
       // Every waiting Claim request, for the connected wallet's notices. A failure here only hides them.
       setClaimRequests(await listClaimRequests(chain.provider, chain.networkId).catch(() => []))
     } catch (e) {
@@ -55,9 +58,9 @@ export default function App() {
   const notices = useMemo(
     () =>
       state.status === 'connected' && canvases
-        ? claimNotices(canvases, claimRequests, deserializeAddress(state.address).pubKeyHash, state.address)
+        ? claimNotices(canvases, claimRequests, deserializeAddress(state.address).pubKeyHash, state.address, declined)
         : [],
-    [state, canvases, claimRequests],
+    [state, canvases, claimRequests, declined],
   )
 
   const walletLabel =
@@ -106,6 +109,7 @@ export default function App() {
               <CanvasDetail
                 key={`${canvas.id}:${page.approvals ? 'approvals' : ''}`}
                 initialTab={page.approvals ? 'approvals' : undefined}
+                declined={declined}
                 chain={chain}
                 protocol={protocol}
                 canvas={canvas}

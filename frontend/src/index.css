@@ -304,3 +304,8 @@ main { padding: var(--space-6) var(--space-5); max-width: 1100px; margin: 0 auto
   padding: var(--space-3); border: 1px solid var(--money-line); border-radius: var(--radius-md);
 }
 .stranded-row .muted { flex: 1; }
+
+/* Approvals: Approve / Decline side by side; declined requests tucked away. */
+.request-actions { display: flex; gap: var(--space-2); flex-wrap: wrap; }
+.declined-list { border-top: 1px solid var(--color-surface-sunk); padding-top: var(--space-2); display: grid; gap: var(--space-2); }
+.declined-list summary { cursor: pointer; font-weight: 600; }

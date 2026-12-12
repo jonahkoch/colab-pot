@@ -5,12 +5,14 @@ import {
   type ClaimRequestEntry,
   claimErrors,
   claimParts,
+  declineParts,
   formatAmount,
   getClaimHistory,
   paymentAssetLabel,
   listClaimRequests,
   pinFile,
   remixTree,
+  requestRef,
   requestClaimErrors,
   requestClaimParts,
   withdrawRequestParts,
@@ -36,6 +38,8 @@ type Props = {
   onChanged: () => void
   /** Open the drawer on this tab (the Creator's notice opens Approvals). */
   initialTab?: Tab
+  /** Refs (`txHash#index`) of requests their Creator declined, read from the chain. */
+  declined: ReadonlySet<string>
 }
 
 type Status =
@@ -47,7 +51,7 @@ type Status =
 type Tab = 'request' | 'approvals' | 'buy'
 
 /** Canvas detail: image, Share bar, remix tree, and the bottom drawer (Request Claim, approvals, Buy). */
-export function CanvasDetail({ chain, protocol, canvas, wallet, walletAddress, onConnect, onChanged, initialTab }: Props) {
+export function CanvasDetail({ chain, protocol, canvas, wallet, walletAddress, onConnect, onChanged, initialTab, declined }: Props) {
   const mainnet = chain.network === 'mainnet'
   const [requests, setRequests] = useState<ClaimRequestEntry[]>([])
   const [history, setHistory] = useState<ClaimRecord[]>([])
@@ -90,7 +94,14 @@ export function CanvasDetail({ chain, protocol, canvas, wallet, walletAddress, o
   const keyHash = walletAddress ? deserializeAddress(walletAddress).pubKeyHash : null
   const isCreator = keyHash === d.creator
   const mine = requests.filter((r) => r.datum.claimant === walletAddress)
+  const pending = requests.filter((r) => !declined.has(requestRef(r)))
+  const declinedHere = requests.filter((r) => declined.has(requestRef(r)))
   const busy = status.kind === 'working'
+
+  const approve = (r: ClaimRequestEntry) =>
+    void run('Building the Claim…', async () => claimParts({
+      script: protocol.script, settingsUtxo: protocol.utxo, canvas, request: r,
+    }), 'Claim approved.')
 
   async function run(step: string, build: () => Promise<Parameters<Chain['builder']['build']>[0]>, done: string) {
     if (!wallet) return
@@ -139,7 +150,7 @@ export function CanvasDetail({ chain, protocol, canvas, wallet, walletAddress, o
           </button>
           {isCreator && (
             <button role="tab" aria-selected={tab === 'approvals'} className="tab" onClick={() => setTab('approvals')}>
-              Approvals{requests.length > 0 ? ` (${requests.length})` : ''}
+              Approvals{pending.length > 0 ? ` (${pending.length})` : ''}
             </button>
           )}
         </div>
@@ -177,24 +188,46 @@ export function CanvasDetail({ chain, protocol, canvas, wallet, walletAddress, o
           />
         ) : (
           <div className="request-cards" data-testid="approvals">
-            {requests.length === 0 && <p className="muted">No Claim requests are waiting.</p>}
-            {requests.map((r) => {
+            {pending.length === 0 && <p className="muted">No Claim requests are waiting.</p>}
+            {pending.map((r) => {
               const errs = claimErrors(canvas, r, protocol.settings)
               return (
-                <RequestCard key={`${r.utxo.input.txHash}#${r.utxo.input.outputIndex}`} request={r}>
+                <RequestCard key={requestRef(r)} request={r}>
                   {errs.map((e) => <p key={e} className="error">{e}</p>)}
-                  <button
-                    className="btn btn-primary"
-                    disabled={busy || errs.length > 0}
-                    onClick={() => run('Building the Claim…', async () => claimParts({
-                      script: protocol.script, settingsUtxo: protocol.utxo, canvas, request: r,
-                    }), 'Claim approved.')}
-                  >
-                    Approve Claim
-                  </button>
+                  <div className="request-actions">
+                    <button className="btn btn-primary" disabled={busy || errs.length > 0} onClick={() => approve(r)}>
+                      Approve Claim
+                    </button>
+                    <button
+                      className="btn"
+                      disabled={busy}
+                      title="Records your decline on chain (a small fee). The deposit stays the contributor's to withdraw."
+                      onClick={() => run('Building the decline…', async () => declineParts({
+                        canvas, creatorKeyHash: d.creator, requests: [r],
+                      }), 'Declined. The contributor will see it and can withdraw their deposit.')}
+                    >
+                      Decline
+                    </button>
+                  </div>
                 </RequestCard>
               )
             })}
+            {declinedHere.length > 0 && (
+              <details className="declined-list">
+                <summary>Declined ({declinedHere.length})</summary>
+                <p className="muted">Waiting for the contributor to withdraw. You can still approve one if you change your mind.</p>
+                {declinedHere.map((r) => {
+                  const errs = claimErrors(canvas, r, protocol.settings)
+                  return (
+                    <RequestCard key={requestRef(r)} request={r}>
+                      <button className="btn" disabled={busy || errs.length > 0} onClick={() => approve(r)}>
+                        Approve anyway
+                      </button>
+                    </RequestCard>
+                  )
+                })}
+              </details>
+            )}
           </div>
         )}
 
@@ -203,7 +236,10 @@ export function CanvasDetail({ chain, protocol, canvas, wallet, walletAddress, o
             <h3>Your Claim requests</h3>
             <div className="request-cards">
               {mine.map((r) => (
-                <RequestCard key={`${r.utxo.input.txHash}#${r.utxo.input.outputIndex}`} request={r}>
+                <RequestCard key={requestRef(r)} request={r}>
+                  {declined.has(requestRef(r)) && (
+                    <p className="error">The Creator declined this request. Withdraw it to get your deposit back.</p>
+                  )}
                   <button
                     className="btn"
                     disabled={busy}

@@ -7,7 +7,8 @@ const canvases = [
   { id: 'bbbbbbbb22', datum: { state: 'open', creator: 'kh-other' } },
   { id: 'cccccccc33', datum: { state: 'sold' } },
 ]
-const req = (canvasId: string, claimant: string) => ({ datum: { canvasId, claimant } })
+let n = 0
+const req = (canvasId: string, claimant: string) => ({ utxo: { input: { txHash: `tx${n}`, outputIndex: n++ } }, datum: { canvasId, claimant } })
 
 describe('claimNotices', () => {
   it('counts requests waiting on me as Creator, and my own requests elsewhere', () => {
@@ -48,7 +49,22 @@ describe('claimNotices', () => {
     expect(claimNotices(canvases, [], me.keyHash, me.address)).toEqual([])
   })
 
+  it('drops declined requests from the Creator and tells the claimant', () => {
+    const mine = req('aaaaaaaa11', 'addr_me')
+    const declinedMine = req('bbbbbbbb22', 'addr_me')
+    const declinedOther = req('aaaaaaaa11', 'addr_x')
+    const refs = new Set([declinedMine, declinedOther].map((r) => `${r.utxo.input.txHash}#${r.utxo.input.outputIndex}`))
+    // As Creator of aaaa: only the undeclined request counts. As claimant on bbbb: declined.
+    expect(claimNotices(canvases, [mine, declinedMine, declinedOther], me.keyHash, me.address, refs)).toEqual([
+      { canvasId: 'aaaaaaaa11', kind: 'approve', count: 1 },
+      { canvasId: 'bbbbbbbb22', kind: 'declined', count: 1 },
+    ])
+  })
+
   it('words the banner', () => {
+    expect(claimNoticeText({ canvasId: 'bbbbbbbb22', kind: 'declined', count: 1 })).toBe(
+      'The Creator of Canvas bbbbbbbb declined your Claim request: withdraw your deposit',
+    )
     expect(claimNoticeText({ canvasId: 'aaaaaaaa11', kind: 'approve', count: 2 })).toBe(
       '2 Claim requests waiting for your approval on Canvas aaaaaaaa',
     )
